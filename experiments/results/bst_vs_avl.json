@@ -1,0 +1,91 @@
+[
+  {
+    "n": 100,
+    "runs": 5,
+    "bst_height": 100.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 7.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 2.514352,
+    "bst_lookup_us_sd": 0.280183,
+    "avl_lookup_us": 0.321184,
+    "avl_lookup_us_sd": 0.034493,
+    "rotations": 93.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": 200,
+    "runs": 5,
+    "bst_height": 200.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 8.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 5.076488,
+    "bst_lookup_us_sd": 0.571824,
+    "avl_lookup_us": 0.399728,
+    "avl_lookup_us_sd": 0.047209,
+    "rotations": 192.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": 400,
+    "runs": 5,
+    "bst_height": 400.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 9.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 10.464631,
+    "bst_lookup_us_sd": 1.707778,
+    "avl_lookup_us": 1.807968,
+    "avl_lookup_us_sd": 3.095067,
+    "rotations": 391.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": 800,
+    "runs": 5,
+    "bst_height": 800.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 10.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 20.749151,
+    "bst_lookup_us_sd": 2.80559,
+    "avl_lookup_us": 0.541581,
+    "avl_lookup_us_sd": 0.084224,
+    "rotations": 790.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": 1600,
+    "runs": 5,
+    "bst_height": 1600.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 11.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 40.222736,
+    "bst_lookup_us_sd": 5.232968,
+    "avl_lookup_us": 0.684268,
+    "avl_lookup_us_sd": 0.199954,
+    "rotations": 1589.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": 3200,
+    "runs": 5,
+    "bst_height": 3200.0,
+    "bst_height_sd": 0.0,
+    "avl_height": 12.0,
+    "avl_height_sd": 0.0,
+    "bst_lookup_us": 81.091774,
+    "bst_lookup_us_sd": 8.712644,
+    "avl_lookup_us": 0.948821,
+    "avl_lookup_us_sd": 0.229698,
+    "rotations": 3188.0,
+    "rotations_sd": 0.0
+  },
+  {
+    "n": "400-flight day",
+    "bst_height": 210,
+    "avl_height": 8
+  }
+]

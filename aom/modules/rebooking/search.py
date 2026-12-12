@@ -37,10 +37,16 @@ No ``dict``, ``set``, ``heapq`` or built-in sort is used here.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator
+import time
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
+from aom.core.heap import HeapEntry, MinHeap
+from aom.core.queues import Queue
+from aom.core.stack import Stack
+from aom.modules.rebooking.heuristics import Heuristic, haversine_heuristic
 from aom.modules.rebooking.network import RouteNetwork, ScheduledFlight, clock
+from aom.modules.rebooking.table import Table
 
 DEFAULT_MIN_CONNECTION = 45  # minutes needed to change planes
 DEFAULT_CONNECTION_PENALTY = 30  # cost units per extra connection
@@ -69,11 +75,22 @@ class RebookingRequest:
 
 @dataclass(slots=True)
 class SearchStats:
-    """How much work a search did; used to compare algorithms."""
+    """How much work a search did; used to compare algorithms.
+
+    The clock starts when the object is created and is stopped by
+    :meth:`RebookingProblem.result`, so every search reports its own run time.
+    """
 
     expanded: int = 0  # nodes whose moves were examined
     generated: int = 0  # distinct states created
-    max_frontier: int = 0  # largest queue (BFS) or stack depth (DFS)
+    max_frontier: int = 0  # largest frontier: queue, stack depth or heap size
+    seconds: float = 0.0  # wall-clock time the search took
+    _started: float = field(default_factory=time.perf_counter, repr=False, compare=False)
+
+    def stop(self) -> None:
+        """Record the elapsed time, unless it was already recorded. O(1)."""
+        if self.seconds == 0.0:
+            self.seconds = time.perf_counter() - self._started
 
 
 @dataclass(slots=True)
@@ -215,6 +232,14 @@ class RebookingProblem:
             return len(self.network.flights)
         return node.flight.flight_id
 
+    def state_key(self, node: Node) -> tuple[int, int]:
+        """The node's state as a hashable key: ``(airport, ready)``. O(1).
+
+        Two nodes with the same key are the same situation, whichever flights
+        led there, so the cheaper one always wins.
+        """
+        return (node.airport, node.ready)
+
     def route_to(self, node: Node) -> list[ScheduledFlight]:
         """Flights from the start to ``node``, in order. O(legs)."""
         flights: list[ScheduledFlight] = []
@@ -227,6 +252,7 @@ class RebookingProblem:
 
     def result(self, algorithm: str, goal: Node | None, stats: SearchStats) -> SearchResult:
         """Package a search outcome; ``goal=None`` means no route exists. O(legs)."""
+        stats.stop()
         if goal is None:
             return SearchResult(algorithm, self.request, [], math.inf, stats)
         return SearchResult(algorithm, self.request, self.route_to(goal), goal.cost, stats)
@@ -250,11 +276,10 @@ def bfs(problem: RebookingProblem) -> SearchResult:
     visited = problem.new_visited()
     root = problem.initial_node()
     visited[problem.key(root)] = True
-    queue = [root]  # list with a head index; the front is queue[head]
-    head = 0
-    while head < len(queue):
-        node = queue[head]
-        head += 1
+    queue: Queue[Node] = Queue()  # our FIFO queue: the frontier, one leg at a time
+    queue.enqueue(root)
+    while not queue.is_empty():
+        node = queue.dequeue()
         stats.expanded += 1
         for flight in problem.moves(node):
             if visited[flight.flight_id]:
@@ -264,8 +289,8 @@ def bfs(problem: RebookingProblem) -> SearchResult:
             child = problem.child(node, flight)
             if problem.is_goal(child):
                 return problem.result("BFS", child, stats)
-            queue.append(child)
-            stats.max_frontier = max(stats.max_frontier, len(queue) - head)
+            queue.enqueue(child)
+            stats.max_frontier = max(stats.max_frontier, len(queue))
     return problem.result("BFS", None, stats)
 
 
@@ -283,12 +308,14 @@ def dfs(problem: RebookingProblem) -> SearchResult:
     visited = problem.new_visited()
     root = problem.initial_node()
     visited[problem.key(root)] = True
-    nodes = [root]  # the current path
-    moves = [problem.moves(root)]  # one lazy iterator of moves per node on the path
+    nodes: Stack[Node] = Stack()  # our stack: the current path
+    moves: Stack[Iterator[ScheduledFlight]] = Stack()  # one lazy iterator of moves per node
+    nodes.push(root)
+    moves.push(problem.moves(root))
     stats.expanded = 1
     stats.max_frontier = 1
-    while nodes:
-        flight = next(moves[-1], None)
+    while not nodes.is_empty():
+        flight = next(moves.peek(), None)
         if flight is None:  # this node is exhausted: back up one step
             nodes.pop()
             moves.pop()
@@ -297,14 +324,203 @@ def dfs(problem: RebookingProblem) -> SearchResult:
             continue
         visited[flight.flight_id] = True
         stats.generated += 1
-        child = problem.child(nodes[-1], flight)
+        child = problem.child(nodes.peek(), flight)
         if problem.is_goal(child):
             return problem.result("DFS", child, stats)
-        nodes.append(child)
-        moves.append(problem.moves(child))
+        nodes.push(child)
+        moves.push(problem.moves(child))
         stats.expanded += 1
-        stats.max_frontier = max(stats.max_frontier, len(nodes))
+        stats.max_frontier = max(stats.max_frontier, nodes.size())
     return problem.result("DFS", None, stats)
+
+
+# ------------------------------------------------- informed and cost-aware searches
+
+# One entry of the best-cost table: the cheapest cost seen for a state, and the
+# heap handle of that state's node, so decrease_key can move it without a scan.
+_Seen = tuple[float, HeapEntry[float, Node]]
+
+
+def _best_first(
+    problem: RebookingProblem, name: str, priority_of: Callable[[Node], float]
+) -> SearchResult:
+    """Shared engine for UCS, greedy best-first and A*.
+
+    The frontier is our :class:`~aom.core.heap.MinHeap`, ordered by whatever
+    ``priority_of`` returns, and the best cost seen for each state lives in our
+    hash table. Finding a cheaper way to a state already queued calls
+    ``decrease_key`` on its stored handle instead of queueing a duplicate.
+
+    Goals are tested when a node is *popped*, not when it is made, so a cheaper
+    route still waiting in the frontier is never overlooked.
+
+    Time O(F log F) for F flights, with O(1) average hash-table lookups; space O(F).
+    """
+    stats = SearchStats()
+    frontier: MinHeap[float, Node] = MinHeap()
+    best: Table[tuple[int, int], _Seen] = Table()
+    root = problem.initial_node()
+    best.put(problem.state_key(root), (0.0, frontier.push(priority_of(root), root)))
+    while frontier:
+        node = frontier.pop().item
+        if problem.is_goal(node):
+            return problem.result(name, node, stats)
+        stats.expanded += 1
+        for child in problem.successors(node):
+            key = problem.state_key(child)
+            seen = best.get(key)
+            if seen is None:
+                best.put(key, (child.cost, frontier.push(priority_of(child), child)))
+                stats.generated += 1
+            elif child.cost < seen[0] and seen[1].in_heap:
+                entry = seen[1]
+                entry.item = child  # same state, cheaper way of reaching it
+                frontier.decrease_key(entry, priority_of(child))
+                best.put(key, (child.cost, entry))
+        stats.max_frontier = max(stats.max_frontier, len(frontier))
+    return problem.result(name, None, stats)
+
+
+def ucs(problem: RebookingProblem) -> SearchResult:
+    """Uniform-cost search: always expand the cheapest route so far.
+
+    Returns the cheapest route by the problem's cost (minutes plus a penalty for
+    every extra connection). It has no sense of direction, so it spreads out in
+    every direction and expands far more states than A*.
+
+    Time O(F log F); space O(F).
+    """
+    return _best_first(problem, "UCS", lambda node: node.cost)
+
+
+def greedy(problem: RebookingProblem, heuristic: Heuristic | None = None) -> SearchResult:
+    """Greedy best-first search: always expand whatever *looks* closest.
+
+    Ordered by the heuristic alone, ignoring the cost already paid. Usually
+    quick, but the route it returns can be worse than UCS's, so it is here for
+    the comparison in the report rather than for production rebooking.
+
+    Time O(F log F); space O(F).
+    """
+    h = (
+        heuristic
+        if heuristic is not None
+        else haversine_heuristic(problem.network, problem.request.dest)
+    )
+    return _best_first(problem, "Greedy", lambda node: h(node.airport))
+
+
+def astar(problem: RebookingProblem, heuristic: Heuristic | None = None) -> SearchResult:
+    """A*: uniform-cost search plus a sense of direction.
+
+    Orders the frontier by ``cost so far + estimated cost still to go``. With an
+    admissible heuristic (see :mod:`aom.modules.rebooking.heuristics`) it returns
+    a route of exactly the same cost as UCS, while expanding far fewer states,
+    because a flight heading away from the destination gets a large estimate and
+    is never expanded.
+
+    Defaults to the haversine heuristic. Pass
+    :func:`~aom.modules.rebooking.heuristics.zero_heuristic` to make it behave
+    exactly like UCS.
+
+    Time O(F log F); space O(F).
+    """
+    h = (
+        heuristic
+        if heuristic is not None
+        else haversine_heuristic(problem.network, problem.request.dest)
+    )
+    return _best_first(problem, "A*", lambda node: node.cost + h(node.airport))
+
+
+def ids(problem: RebookingProblem, max_depth: int | None = None) -> SearchResult:
+    """Iterative deepening search: BFS's answer using DFS's memory.
+
+    Runs a depth-limited DFS with the limit set to 1 leg, then 2, and so on,
+    returning the first route found. That route has the fewest legs, like BFS,
+    but only one path is ever held in memory instead of a whole level.
+
+    A route that returns to an airport it has already visited can always be
+    shortened (time only moves forward, so the later flights were available
+    earlier too), so paths that revisit an airport are skipped and the limit
+    never needs to exceed the number of airports.
+
+    Time O(d * F * F_a) for a route of d legs; space O(d).
+    """
+    stats = SearchStats()
+    cap = max_depth if max_depth is not None else len(problem.network.airports)
+    for limit in range(1, max(1, cap) + 1):
+        goal = _depth_limited(problem, limit, stats)
+        if goal is not None:
+            return problem.result("IDS", goal, stats)
+    return problem.result("IDS", None, stats)
+
+
+def _depth_limited(problem: RebookingProblem, limit: int, stats: SearchStats) -> Node | None:
+    """One DFS pass that never goes deeper than ``limit`` legs. O(F * F_a)."""
+    root = problem.initial_node()
+    on_path = [False] * len(problem.network.airports)
+    on_path[root.airport] = True
+    nodes: Stack[Node] = Stack()  # our stack: the current path
+    moves: Stack[Iterator[ScheduledFlight]] = Stack()
+    nodes.push(root)
+    moves.push(problem.moves(root))
+    stats.expanded += 1
+    stats.max_frontier = max(stats.max_frontier, 1)
+    while not nodes.is_empty():
+        node = nodes.peek()
+        flight = next(moves.peek(), None)
+        if flight is None:  # out of options here: step back
+            on_path[node.airport] = False
+            nodes.pop()
+            moves.pop()
+            continue
+        if on_path[flight.dest]:
+            continue
+        child = problem.child(node, flight)
+        stats.generated += 1
+        if problem.is_goal(child):
+            return child
+        if child.legs >= limit:  # too deep to go on, but siblings may still fit
+            continue
+        on_path[child.airport] = True
+        nodes.push(child)
+        moves.push(problem.moves(child))
+        stats.expanded += 1
+        stats.max_frontier = max(stats.max_frontier, nodes.size())
+    return None
+
+
+# ------------------------------------------------------------ algorithm registry
+
+#: Every search the Rebooking tab can offer, in the order they appear there.
+#: Each one takes a problem and returns a result, so the UI can swap them freely.
+ALGORITHMS: tuple[tuple[str, Callable[[RebookingProblem], SearchResult]], ...] = (
+    ("BFS", bfs),
+    ("DFS", dfs),
+    ("IDS", ids),
+    ("UCS", ucs),
+    ("Greedy", greedy),
+    ("A*", astar),
+)
+
+
+def algorithm_names() -> list[str]:
+    """The names the Rebooking tab can offer, in display order. O(1)."""
+    return [name for name, _ in ALGORITHMS]
+
+
+def get_algorithm(name: str) -> Callable[[RebookingProblem], SearchResult]:
+    """Look up a search by name, ignoring case. O(number of algorithms).
+
+    Raises:
+        KeyError: if no search has that name.
+    """
+    wanted = name.strip().lower()
+    for label, function in ALGORITHMS:
+        if label.lower() == wanted:
+            return function
+    raise KeyError(f"unknown algorithm {name!r}; try one of {algorithm_names()}")
 
 
 def format_itinerary(network: RouteNetwork, result: SearchResult) -> str:
