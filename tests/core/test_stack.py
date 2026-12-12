@@ -90,3 +90,14 @@ def test_stack_supports_different_types_including_none() -> None:
     assert stack.pop() is None
     assert stack.pop() == "flight"
     assert stack.pop() == 42
+
+
+def test_size_and_is_empty() -> None:
+    stack: Stack[int] = Stack()
+    assert stack.is_empty() and stack.size() == 0
+    stack.push(1)
+    stack.push(2)
+    assert not stack.is_empty() and stack.size() == 2
+    stack.pop()
+    stack.pop()
+    assert stack.is_empty()
