@@ -1,0 +1,296 @@
+"""The AOM dashboard: one window, the airport view above six tabs (Project Scope 8).
+
+python -m aom.ui                       # seed 7, 200 flights
+python -m aom.ui --seed 3 --flights 300
+
+The toolbar (on every tab) has the clock, play and pause, the speed (1x, 10x,
+60x simulated minutes per second) and three scenario buttons: inject a storm,
+cancel a flight, reset the day. The status line shows the seed, so any run can
+be reproduced.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QInputDialog,
+    QLabel,
+    QMainWindow,
+    QSplitter,
+    QTabWidget,
+    QToolBar,
+    QWidget,
+)
+
+from aom.engine.events import (
+    flight_cancelled,
+    gate_change_requested,
+    undo_gate_change,
+    weather_changed,
+)
+from aom.engine.snapshot import Snapshot
+from aom.model.entities import Event
+from aom.model.state import AirportState
+from aom.ui import theme
+from aom.ui.airport_view import AirportView
+from aom.ui.tabs.delays import DelaysTab
+from aom.ui.tabs.inspector import InspectorTab
+from aom.ui.tabs.operations import OperationsTab
+from aom.ui.tabs.rebooking import RebookingTab
+from aom.ui.tabs.slots import SlotsTab
+from aom.ui.tabs.terminal import TerminalTab
+from aom.ui.worker import EngineWorker
+
+SPEEDS = ("1x", "10x", "60x")
+
+
+class MainWindow(QMainWindow):
+    """Toolbar, airport view and tabs; talks to the engine only through signals."""
+
+    play_requested = Signal()
+    pause_requested = Signal()
+    speed_requested = Signal(int)
+    reset_requested = Signal(int, int)
+    command_requested = Signal(object)
+    call_requested = Signal(object)
+
+    def __init__(self, seed: int = 7, flights: int = 200) -> None:
+        super().__init__()
+        self.setWindowTitle("Airport Operations Manager")
+        self.resize(1400, 900)
+        self.seed, self.flights = seed, flights
+        self.gates: list[str] = []
+        self.snapshot: Snapshot | None = None
+
+        self.view = AirportView()
+        self.operations = OperationsTab()
+        self.delays = DelaysTab()
+        self.rebooking = RebookingTab()
+        self.terminal = TerminalTab()
+        self.slots = SlotsTab()
+        self.inspector = InspectorTab()
+        self.tabs = QTabWidget()
+        for widget, name in (
+            (self.operations, "Operations"),
+            (self.delays, "Delays"),
+            (self.rebooking, "Rebooking"),
+            (self.inspector, "Inspector"),
+            (self.terminal, "Terminal"),
+            (self.slots, "Slots"),
+        ):
+            self.tabs.addTab(widget, name)
+        self.tabs.currentChanged.connect(lambda _: self._render())
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(self.view)
+        split.addWidget(self.tabs)
+        split.setSizes([300, 600])
+        self.setCentralWidget(split)
+        self._toolbar()
+        self._wire()
+        self._start_engine()
+
+    # ---------------------------------------------------------------- set-up
+
+    def _toolbar(self) -> None:
+        bar = QToolBar("Simulation")
+        bar.setMovable(False)
+        self.addToolBar(bar)
+        self.clock = QLabel(" --:-- ")
+        self.clock.setObjectName("kpi")
+        bar.addWidget(self.clock)
+        bar.addSeparator()
+        self.play_action = bar.addAction("Play")
+        self.play_action.triggered.connect(self._toggle)
+        self.speed = QComboBox()
+        self.speed.addItems(SPEEDS)
+        self.speed.setCurrentIndex(1)
+        self.speed.activated.connect(lambda i: self.speed_requested.emit(int(SPEEDS[i][:-1])))
+        bar.addWidget(QLabel(" speed "))
+        bar.addWidget(self.speed)
+        bar.addSeparator()
+        bar.addAction("Inject storm").triggered.connect(self._storm)
+        bar.addAction("Cancel flight").triggered.connect(self._cancel_dialog)
+        bar.addAction("Reset day").triggered.connect(self._reset)
+        spacer = QWidget()
+        spacer.setSizePolicy(
+            spacer.sizePolicy().horizontalPolicy().Expanding, spacer.sizePolicy().verticalPolicy()
+        )
+        bar.addWidget(spacer)
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("muted")
+        bar.addWidget(self.status_label)
+        self.running = False
+
+    def _wire(self) -> None:
+        self.operations.move_requested.connect(
+            lambda flight, gate: self._command(gate_change_requested(0, flight, gate))
+        )
+        self.operations.undo_requested.connect(lambda: self._command(undo_gate_change(0)))
+        self.delays.weather_set.connect(self._set_weather)
+        self.delays.forecaster_selected.connect(
+            lambda name: self._module_call("delays", lambda m: m.use(name))
+        )
+        self.rebooking.cancel_requested.connect(self._cancel)
+        self.rebooking.algorithm_selected.connect(
+            lambda name: self._module_call("rebooking", lambda m: m.set_algorithm(name))
+        )
+        self.rebooking.compare_requested.connect(
+            lambda: self._module_call("rebooking", lambda m: m.compare_algorithms())
+        )
+        self.terminal.reoptimise_requested.connect(
+            lambda: self._module_call(
+                "terminal",
+                lambda m: m.optimise(self.snapshot.clock if self.snapshot else 0),
+            )
+        )
+        self.terminal.lanes_set.connect(
+            lambda hour, lanes: self._module_call("terminal", lambda m: m.set_lanes(hour, lanes))
+        )
+        self.slots.compare_requested.connect(
+            lambda: self._module_call("slots", lambda m: m.compare())
+        )
+        self.view.flight_clicked.connect(self._flight_clicked)
+
+    def _start_engine(self) -> None:
+        self.thread_ = QThread(self)
+        self.worker = EngineWorker(self.seed, self.flights)
+        self.worker.moveToThread(self.thread_)
+        self.thread_.started.connect(self.worker.start)
+        self.worker.snapshot_ready.connect(self._snapshot)
+        self.worker.status.connect(self._status)
+        self.worker.loaded.connect(self._loaded)
+        self.play_requested.connect(self.worker.play)
+        self.pause_requested.connect(self.worker.pause)
+        self.speed_requested.connect(self.worker.set_speed)
+        self.reset_requested.connect(self.worker.reset)
+        self.command_requested.connect(self.worker.command)
+        self.call_requested.connect(self.worker.call)
+        self.thread_.start()
+
+    # -------------------------------------------------------------- actions
+
+    def _command(self, event: Event) -> None:
+        self.command_requested.emit(event)
+
+    def _module_call(self, name: str, action: Callable[[Any], object]) -> None:
+        worker = self.worker
+
+        def run(state: AirportState) -> None:
+            action(worker.module(name))
+
+        self.call_requested.emit(run)
+
+    def _toggle(self) -> None:
+        self.running = not self.running
+        self.play_action.setText("Pause" if self.running else "Play")
+        (self.play_requested if self.running else self.pause_requested).emit()
+        self.statusBar().showMessage("Running." if self.running else "Paused.")
+
+    def _storm(self) -> None:
+        now = self.snapshot.clock if self.snapshot else 0
+        hour, ok = QInputDialog.getInt(
+            self, "Inject storm", "Storm at hour:", max(14, now // 60 + 1), 0, 23
+        )
+        if ok:
+            self._set_weather(hour, "storm")
+
+    def _set_weather(self, hour: int, state: str) -> None:
+        self._command(weather_changed(0, hour, state, "user"))
+        now = self.snapshot.clock if self.snapshot else 0
+        if hour == now // 60:  # the current hour: observe it at once
+            self._command(weather_changed(0, hour, state, "world"))
+
+    def _cancel_dialog(self) -> None:
+        if self.snapshot is None:
+            return
+        options = [
+            f.flight_id
+            for f in self.snapshot.flights
+            if f.status not in ("departed", "arrived", "cancelled")
+        ]
+        choice, ok = QInputDialog.getItem(self, "Cancel flight", "Flight:", options, 0, False)
+        if ok and choice:
+            self._cancel(choice)
+
+    def _cancel(self, flight_id: str) -> None:
+        if flight_id:
+            self._command(flight_cancelled(0, flight_id, "user"))
+            self.tabs.setCurrentWidget(self.rebooking)
+
+    def _reset(self) -> None:
+        seed, ok = QInputDialog.getInt(self, "Reset day", "Seed:", self.seed, 0, 10_000)
+        if ok:
+            self.seed = seed
+            self.running = False
+            self.play_action.setText("Play")
+            self.reset_requested.emit(seed, self.flights)
+
+    def _flight_clicked(self, flight_id: str) -> None:
+        for row in range(self.delays.flights.rowCount()):
+            item = self.delays.flights.item(row, 0)
+            if item is not None and item.text() == flight_id:
+                self.delays.flights.selectRow(row)
+                self.tabs.setCurrentWidget(self.delays)
+                return
+
+    # ------------------------------------------------------------- updates
+
+    def _loaded(self, info: dict[str, object]) -> None:
+        self.gates = list(info["gates"])  # type: ignore[call-overload]
+        self.view.set_gates(self.gates)
+        flights = [str(row[0]) for row in info["flights"]]  # type: ignore[attr-defined]
+        self.rebooking.set_flights(flights)
+        self.status_label.setText(f"seed {info['seed']}  |  {info['summary']}")
+
+    def _status(self, text: str) -> None:
+        self.statusBar().showMessage(text)
+
+    def _snapshot(self, snapshot: Snapshot) -> None:
+        self.snapshot = snapshot
+        self.clock.setText(f" {theme.clock(snapshot.clock)} ")
+        self.view.show_snapshot(snapshot)
+        self._render()
+
+    def _render(self) -> None:
+        """Only the visible tab is redrawn each tick, so 60x stays smooth. O(tab)."""
+        snapshot = self.snapshot
+        if snapshot is None:
+            return
+        current = self.tabs.currentWidget()
+        if current is self.operations:
+            self.operations.show_snapshot(snapshot, self.gates)
+        elif current is self.delays:
+            self.delays.show_snapshot(snapshot)
+        elif current is self.rebooking:
+            self.rebooking.show_snapshot(snapshot)
+        elif current is self.terminal:
+            self.terminal.show_snapshot(snapshot)
+        elif current is self.slots:
+            self.slots.show_snapshot(snapshot)
+        elif current is self.inspector:
+            self.inspector.show_snapshot(snapshot)
+
+    def closeEvent(self, event: object) -> None:  # noqa: N802 (Qt's name)
+        self.pause_requested.emit()
+        self.thread_.quit()
+        self.thread_.wait(2000)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Open the dashboard."""
+    parser = argparse.ArgumentParser(description="Airport Operations Manager dashboard")
+    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--flights", type=int, default=200)
+    args = parser.parse_args(argv)
+    app = QApplication(sys.argv[:1])
+    theme.apply(app)
+    window = MainWindow(args.seed, args.flights)
+    window.show()
+    return app.exec()
