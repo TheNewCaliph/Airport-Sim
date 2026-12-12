@@ -1,0 +1,47 @@
+[
+  {
+    "variant": "minimax",
+    "runs": 5,
+    "nodes": 164875.8,
+    "nodes_sd": 24939.245562,
+    "seconds": 1.108447,
+    "seconds_sd": 0.13518,
+    "depth_in_1s": 5.0,
+    "depth_in_1s_sd": 0.0
+  },
+  {
+    "variant": "alpha-beta",
+    "runs": 5,
+    "nodes": 5212.0,
+    "nodes_sd": 1837.243588,
+    "seconds": 0.033796,
+    "seconds_sd": 0.013356,
+    "depth_in_1s": 8.4,
+    "depth_in_1s_sd": 0.547723
+  },
+  {
+    "variant": "+ move ordering",
+    "runs": 5,
+    "nodes": 1461.2,
+    "nodes_sd": 58.426877,
+    "seconds": 0.020869,
+    "seconds_sd": 0.002351,
+    "depth_in_1s": 9.0,
+    "depth_in_1s_sd": 0.0
+  },
+  {
+    "variant": "+ transposition table",
+    "runs": 5,
+    "nodes": 1461.2,
+    "nodes_sd": 58.426877,
+    "seconds": 0.025933,
+    "seconds_sd": 0.003829,
+    "depth_in_1s": 9.0,
+    "depth_in_1s_sd": 0.0
+  },
+  {
+    "variant": "check",
+    "same value in every variant": true,
+    "depth": 6
+  }
+]
