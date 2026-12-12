@@ -1,0 +1,44 @@
+{
+  "initial gate plan, 200 flights (target < 2 s)": {
+    "mean_s": 0.8095,
+    "sd_s": 0.1964,
+    "max_s": 1.1164
+  },
+  "gate repair after a delay (target < 1 s)": {
+    "mean_s": 0.0015,
+    "sd_s": 0.0004,
+    "max_s": 0.002
+  },
+  "rebooking the fullest flight (target < 2 s for 300 seats)": {
+    "mean_s": 0.0368,
+    "sd_s": 0.0181,
+    "max_s": 0.0678,
+    "passengers": [
+      327,
+      326,
+      334,
+      335,
+      325
+    ]
+  },
+  "delay forecasting per tick (target < 50 ms)": {
+    "mean_s": 0.0001,
+    "sd_s": 0.0,
+    "max_s": 0.0001
+  },
+  "slot game move (budget 1 s)": {
+    "mean_s": 1.0017,
+    "sd_s": 0.0011,
+    "max_s": 1.003
+  },
+  "ML model, a whole day's flights (target < 1 s)": {
+    "mean_s": 0.0213,
+    "sd_s": 0.0026,
+    "max_s": 0.0241
+  },
+  "whole simulated day, all modules, headless": {
+    "mean_s": 16.0475,
+    "sd_s": 1.555,
+    "max_s": 17.1471
+  }
+}
