@@ -1,0 +1,22 @@
+[
+  {
+    "all": "all",
+    "runs": 5,
+    "held_out_prior": 0.414383,
+    "held_out_prior_sd": 0.017656,
+    "held_out_learned": 0.405858,
+    "held_out_learned_sd": 0.019293,
+    "held_out_baseline": 0.462014,
+    "held_out_baseline_sd": 0.019793,
+    "held_out_accuracy": 0.712639,
+    "held_out_accuracy_sd": 0.017769,
+    "day_brier": 0.479165,
+    "day_brier_sd": 0.093633,
+    "day_baseline": 0.618799,
+    "day_baseline_sd": 0.103698,
+    "day_accuracy": 0.687547,
+    "day_accuracy_sd": 0.081584,
+    "propagated": 48.0,
+    "propagated_sd": 16.140012
+  }
+]

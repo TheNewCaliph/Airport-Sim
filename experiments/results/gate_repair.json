@@ -1,0 +1,20 @@
+[
+  {
+    "all": "all",
+    "runs": 30,
+    "repair_ms": 0.2402,
+    "repair_ms_sd": 0.033755,
+    "repair_moved": 1.0,
+    "repair_moved_sd": 0.0,
+    "repair_ok": 1.0,
+    "repair_ok_sd": 0.0,
+    "fresh_ms": 6.109102,
+    "fresh_ms_sd": 1.181336,
+    "fresh_moved": 16.766667,
+    "fresh_moved_sd": 12.327942,
+    "fresh_ok": 1.0,
+    "fresh_ok_sd": 0.0,
+    "turns": 131.6,
+    "turns_sd": 7.294778
+  }
+]
