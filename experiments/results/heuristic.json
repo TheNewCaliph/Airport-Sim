@@ -1,0 +1,22 @@
+[
+  {
+    "heuristic": "h = 0",
+    "runs": 500,
+    "expanded": 21.044,
+    "expanded_sd": 21.708445,
+    "cost": 794.552,
+    "cost_sd": 421.220437
+  },
+  {
+    "heuristic": "great-circle h",
+    "runs": 500,
+    "expanded": 7.214,
+    "expanded_sd": 7.908558,
+    "cost": 794.552,
+    "cost_sd": 421.220437
+  },
+  {
+    "heuristic": "saving",
+    "expansions_saved_share": 0.6572
+  }
+]

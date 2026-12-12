@@ -1,0 +1,58 @@
+[
+  {
+    "method": "fixed plan (demand rule)",
+    "runs": 5,
+    "cost": 85013.927335,
+    "cost_sd": 25323.539535,
+    "wait_min": 59173.927335,
+    "wait_min_sd": 20705.459695,
+    "missed": 8.6,
+    "missed_sd": 12.915107,
+    "lane_hours": 71.8,
+    "lane_hours_sd": 1.48324,
+    "seconds": 0.0,
+    "seconds_sd": 0.0
+  },
+  {
+    "method": "hill climbing (5 restarts)",
+    "runs": 5,
+    "cost": 45994.520933,
+    "cost_sd": 2962.640395,
+    "wait_min": 16054.520933,
+    "wait_min_sd": 2244.596845,
+    "missed": 0.0,
+    "missed_sd": 0.0,
+    "lane_hours": 99.8,
+    "lane_hours_sd": 7.79102,
+    "seconds": 1.073354,
+    "seconds_sd": 0.077657
+  },
+  {
+    "method": "simulated annealing",
+    "runs": 5,
+    "cost": 43076.034967,
+    "cost_sd": 2251.34972,
+    "wait_min": 11816.034967,
+    "wait_min_sd": 1131.919578,
+    "missed": 0.0,
+    "missed_sd": 0.0,
+    "lane_hours": 104.2,
+    "lane_hours_sd": 4.868265,
+    "seconds": 0.914741,
+    "seconds_sd": 0.07937
+  },
+  {
+    "method": "all lanes open",
+    "runs": 5,
+    "cost": 63771.06463,
+    "cost_sd": 1594.280867,
+    "wait_min": 6171.06463,
+    "wait_min_sd": 1594.280867,
+    "missed": 0.0,
+    "missed_sd": 0.0,
+    "lane_hours": 192.0,
+    "lane_hours_sd": 0.0,
+    "seconds": 0.0,
+    "seconds_sd": 0.0
+  }
+]
