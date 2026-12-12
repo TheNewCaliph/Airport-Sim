@@ -16,6 +16,7 @@ from aom.engine.runlog import RunLog
 from aom.engine.simulator import Simulator
 from aom.model.entities import MINUTES_PER_DAY, clock
 from aom.model.generator import DayConfig, generate_day
+from aom.modules.delays.module import DelayModule
 from aom.modules.gates.module import GateModule
 from aom.modules.rebooking.module import RebookingModule
 from aom.modules.schedule.module import ScheduleModule
@@ -37,7 +38,7 @@ def build_modules() -> list[Module]:
     return [
         ScheduleModule(),
         GateModule(),
-        # M4's DelayModule joins here once aom/modules/delays/module.py is on main.
+        DelayModule(),
         RebookingModule(),
         TerminalModule(),
         SlotModule(),
