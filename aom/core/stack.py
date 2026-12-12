@@ -24,6 +24,14 @@ class Stack(Generic[T]):
             raise IndexError("pop from empty Stack")
         return self._items.pop()
 
+    def size(self) -> int:
+        """Number of items. Time: O(1)."""
+        return len(self._items)
+
+    def is_empty(self) -> bool:
+        """True when the stack holds nothing. Time: O(1)."""
+        return len(self._items) == 0
+
     def peek(self) -> T:
         """Return the top item without removing it. Time: O(1)."""
         if len(self._items) == 0:
