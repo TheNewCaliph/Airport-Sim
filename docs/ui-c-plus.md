@@ -217,3 +217,112 @@ Manual, in the running app at 60x with a storm injected:
 - clicking an aircraft selects it and jumps to its row in Delays;
 - every tab is readable, with no white stripes or vanishing text;
 - the window does not freeze and nothing crashes.
+
+## 10. Realism pass
+
+A second pass after review. Sections 6.1 to 6.7 still hold except where noted.
+
+### 10.1 Motion
+
+- Routes are polylines with rounded corners (`rounded()`, radius 12), so
+  aircraft turn through curves. Each curve is ten short steps of about 9
+  degrees, never a corner.
+- Every phase ends exactly where the next begins, with the same heading,
+  from every stand (tested).
+- Pushback goes tail first and swings the tail west, so the nose ends up
+  facing east along the taxiway towards the holding point. Previously the
+  aircraft flipped 180 degrees when taxi-out began.
+- Landing brakes to the exit (`1 - (1 - p)^2`). Take-off lines up, rolls and
+  accelerates (`p^2`), and only rotates and climbs after half its time
+  (`ROTATE_AT`).
+- Between two consecutive minutes, each aircraft glides from its old place
+  to its new one over the time the minute took to arrive (capped at 1.1 s).
+  The view repaints at about 30 fps while aircraft move, and at 12 fps when
+  only lights blink. Across a phase change, the old phase finishes first. A
+  take-off that ends during a minute keeps climbing away instead of
+  vanishing. Minutes that do not follow on (a reset, a refresh) jump.
+- The engine reports every leg waiting for its stand as `at_gate`, so up to
+  six aircraft were drawn on one stand. Now each stand shows one: the
+  departure boarding within the hour, else the last arrival, else the next
+  departure. A stand is left clear while an aircraft pushes back from it or
+  pulls in.
+
+### 10.2 The field
+
+- ICAO-style runway: shoulders, blast-pad chevrons, threshold stripes,
+  designators that read from the approach, aiming-point and touchdown-zone
+  bars, centreline and tyre marks.
+- Yellow taxiway centrelines with lead-in lines to every stand, a stop line
+  for the nose, an equipment restraint box and the stand number.
+  Hold-short bars, a red mandatory sign at the holding point and a location
+  sign at the exit.
+- Concrete apron with slab joints, asphalt taxiways, mown grass to the
+  horizon, trees, a sky.
+- Terminals at a realistic height, with glass fronts on two floors,
+  mullions, skylights and rooftop plant. A control tower stands between A
+  and B.
+- Jet bridges run out to the front door of a parked aircraft and are
+  drawn back at an empty stand.
+- Ground vehicles: a tractor and baggage carts plus a fuel or catering
+  truck at each parked aircraft, a tug during pushback, and service traffic
+  on the airside road.
+
+### 10.3 Light
+
+- Time of day follows the simulated clock (`daylight()`): dawn from 05:30
+  to 07:00, dusk from 18:00 to 19:30, with warm light in between
+  (`golden()`). The ground is painted in daylight colours. At night a dark
+  overlay falls deep on the ground and lightly on what stands on it, so
+  aircraft stay visible under the floodlights.
+- A cached lights layer comes up at night: runway edge, threshold and end
+  lights, approach lights, PAPI, green taxiway centre lights, blue edge
+  lights, stop bars, apron floodlight pools, lit windows (some dark) and the
+  tower cab.
+- Live lights: red and green navigation lights; a red beacon whenever
+  engines run; wingtip strobes on the runway; landing and taxi light cones;
+  sequenced approach flashers; and the airport beacon alternating white and
+  green. They blink on real time, so they look the same at any speed.
+- Shadows fall west in the morning and east in the evening, and fade at
+  night.
+- Rain falls; storms rain harder and flash lightning.
+
+### 10.4 Performance
+
+Three caches: the ground and the lights layer are rebuilt only on resize or
+new gates; the stands (parked aircraft, their vehicles, bridges and shadows)
+once per snapshot. A frame then draws only the moving aircraft and the live
+lights: 6 to 13 ms at 1600 x 520 offscreen (8 ms in the live dashboard),
+against about 25 ms without the stand cache.
+
+### 10.5 Review fixes elsewhere
+
+| File | Fix |
+|---|---|
+| `aom/ui/app.py` | at the end of the day the engine stops itself; the button now says Play again instead of staying on Pause; the toolbar spacer uses `QSizePolicy.Policy` directly |
+| `aom/ui/tabs/delays.py` | the last pixel of the weather strip asked about hour 24; `hour_at()` keeps it in 0..23 |
+| `aom/ui/tabs/operations.py` | dragging a bar below the last gate outlined a row that does not exist |
+
+### 10.6 Tests added
+
+`tests/ui/test_airport_view.py`:
+
+- phases join up, with the same position and heading, for every gate;
+- turns are gradual (no bend over 12 degrees);
+- `rounded()` keeps the ends and drops repeated points;
+- pushback ends nose-east on the taxiway;
+- take-off accelerates and climbs only after rotation;
+- landing brakes;
+- gliding between minutes;
+- across a phase change the old phase finishes first;
+- a finished take-off climbs away;
+- non-consecutive minutes jump;
+- the animation timer runs only while the view is shown;
+- one aircraft per stand, which one, and a clear stand during pushback;
+- `daylight()` and `golden()`;
+- the sun's direction;
+- blink rhythms;
+- every hour paints in every weather;
+- time of day reuses the ground, and the stands cache is reused within a
+  minute and rebuilt for the next.
+
+`tests/ui/test_review_fixes.py` covers the three fixes in 10.5.
