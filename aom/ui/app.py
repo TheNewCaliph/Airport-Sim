@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QSizePolicy,
     QSplitter,
     QTabWidget,
     QToolBar,
@@ -119,9 +120,7 @@ class MainWindow(QMainWindow):
         bar.addAction("Cancel flight").triggered.connect(self._cancel_dialog)
         bar.addAction("Reset day").triggered.connect(self._reset)
         spacer = QWidget()
-        spacer.setSizePolicy(
-            spacer.sizePolicy().horizontalPolicy().Expanding, spacer.sizePolicy().verticalPolicy()
-        )
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
         self.status_label = QLabel("")
         self.status_label.setObjectName("muted")
@@ -276,7 +275,11 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"seed {info['seed']}  |  {info['summary']}")
 
     def _status(self, text: str) -> None:
+        """Show the engine's message; at the end of the day the clock has stopped, so say Play."""
         self.statusBar().showMessage(text)
+        if text.startswith("End of day"):
+            self.running = False
+            self.play_action.setText("Play")
 
     def _snapshot(self, snapshot: Snapshot) -> None:
         self.snapshot = snapshot

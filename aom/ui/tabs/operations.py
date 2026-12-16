@@ -123,7 +123,8 @@ class GateChart(QWidget):
         if self._drag is not None:
             p.setPen(QPen(theme.colour(theme.INK), 1, Qt.PenStyle.DashLine))
             row = int((self._drag_y - top) // ROW)
-            p.drawRect(QRectF(LABEL, top + row * ROW, self.width() - LABEL, ROW))
+            if 0 <= row < len(self.gates):  # only outline a row that exists
+                p.drawRect(QRectF(LABEL, top + row * ROW, self.width() - LABEL, ROW))
         p.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt's name)
