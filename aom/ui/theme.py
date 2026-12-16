@@ -30,20 +30,61 @@ AT_RISK = "#fb923c"  # edge of a turn M4 expects to run late
 BAR_EDGE = "#0b4a6e"  # edge of an ordinary gate-chart bar
 
 # --- airfield -----------------------------------------------------------------
-GRASS = "#0b1210"
-TARMAC = "#1a222d"
-APRON_EDGE = "#2b3645"
-RUNWAY = "#252e3a"
-MARKING = "#c6cfdb"  # runway paint
-PAD = "#151d28"  # an empty stand
-PAD_BUSY = "#1d2a3a"  # an occupied stand
-TERMINAL = "#1b2431"  # terminal roof
-WALL = "#0c131c"  # terminal walls, in shade
+# The ground is painted in daylight colours; at night a dark overlay (NIGHT)
+# dims it and the lights layer comes up, so one set of colours serves all day.
+APRON_EDGE = "#2b3645"  # also the scroll-bar hover and the palette's Light role
+SKY = {  # top and horizon of the sky, by day and by night
+    "day_top": "#2b4157",
+    "day_low": "#6d8aa6",
+    "night_top": "#03060c",
+    "night_low": "#0f1a2b",
+}
+NIGHT = "#02050b"  # the overlay that turns day into night
+DUSK = "#ff8f4d"  # warm light at sunrise and sunset
+GRASS = "#24392b"
+GRASS_DARK = "#1b2e22"  # patches and mowing stripes
+GRASS_LIGHT = "#2c4433"
+TREE = "#17301f"
+TREE_LIT = "#245035"
+TARMAC = "#3b434e"  # taxiway asphalt
+APRON = "#4a525d"  # apron concrete
+APRON_JOINT = "#414953"  # joints between concrete slabs
+RUNWAY = "#2c333c"
+SHOULDER = "#39414b"  # runway shoulders
+RUBBER = "#121518"  # tyre marks in the touchdown zones
+MARKING = "#e9edf1"  # runway paint
+TAXI_LINE = "#e3b23c"  # taxiway centrelines, lead-in lines, hold-short bars
+TERMINAL = "#596370"  # terminal roof
+ROOF_EDGE = "#7a8591"
+HVAC = "#6b7581"  # boxes on the roof
+WALL = "#2a333e"  # terminal walls
+CURTAIN = "#1c2e42"  # the glass front of a terminal
+GLASS_SHINE = "#5d7fa3"
 WINDOW_LIT = "#f0c674"
-FUSELAGE = "#e6ebf1"  # lit side of an aircraft
-FUSELAGE_SHADE = "#7d8999"  # shaded side of an aircraft
+TOWER = "#7d8794"
+TOWER_SHADE = "#5b6470"
+TOWER_GLASS = "#1f3a52"
+BRIDGE = "#8a939e"  # jet bridges
+BRIDGE_SHADE = "#5f6872"
+FUSELAGE = "#eef2f6"  # lit side of an aircraft
+FUSELAGE_SHADE = "#8a96a6"  # shaded side of an aircraft
+COCKPIT = "#0f1a26"
+ENGINE = "#aeb8c4"
+INTAKE = "#1a1f26"
+VEHICLE = "#dfe4ea"  # catering and fuel trucks
+TUG = "#e0b028"  # tugs and baggage tractors
+VEHICLE_SHADE = "#7b8794"
+SIGN_RED = "#c8102e"  # mandatory sign at the holding point
+SIGN_YELLOW = "#f2c230"
+SIGN_BLACK = "#111111"
 SHADOW = "#000000"
 LANDING_LIGHT = "#fff8e1"
+EDGE_LIGHT = "#fff4d6"  # runway edge and approach lights
+TAXI_EDGE = "#3b82f6"  # blue taxiway edge lights
+NAV_RED = "#ff3b30"  # port navigation light and anti-collision beacon
+NAV_GREEN = "#30d158"  # starboard navigation light
+FLOOD = "#ffd9a0"  # apron floodlight pools
+LIGHTNING = "#e8f0ff"
 WEATHER = {"clear": "#c9a227", "rain": "#2f6fb5", "storm": "#5b6b82"}  # the Delays strip
 WASH = {"clear": "#3a3520", "rain": "#16283d", "storm": "#04070b"}  # the airfield's sky
 
