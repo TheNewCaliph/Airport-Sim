@@ -91,7 +91,7 @@ class GateChart(QWidget):
         for row, gate in enumerate(self.gates):
             y = top + row * ROW
             if row % 2:
-                p.fillRect(QRectF(0, y, self.width(), ROW), theme.colour("#f8fafc"))
+                p.fillRect(QRectF(0, y, self.width(), ROW), theme.colour(theme.STRIPE))
             p.setPen(theme.colour(theme.INK))
             p.drawText(QRectF(4, y, LABEL - 6, ROW), Qt.AlignmentFlag.AlignVCenter, gate)
             for turn in self.plan.get(gate, ()):
@@ -109,10 +109,10 @@ class GateChart(QWidget):
                 elif any(f in self.delayed for f in flights):
                     fill = theme.WARN
                 p.setBrush(theme.colour(fill, 150 if turn["locked"] else 220))
-                edge = "#ea580c" if turn["at_risk"] else "#1e3a8a"
+                edge = theme.AT_RISK if turn["at_risk"] else theme.BAR_EDGE
                 p.setPen(QPen(theme.colour(edge), 1.6 if turn["at_risk"] else 0.6))
                 p.drawRoundedRect(rect, 3, 3)
-                p.setPen(theme.colour("#ffffff"))
+                p.setPen(theme.colour(theme.ON_FILL))
                 p.drawText(
                     rect.adjusted(3, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, " ".join(flights)
                 )
@@ -194,11 +194,15 @@ class OperationsTab(QWidget):
         messages_layout.addWidget(self.messages)
         side.addWidget(messages, 1)
         legend = QLabel(
-            "<span style='color:#2563eb'>&#9632;</span> planned &nbsp;"
-            "<span style='color:#d97706'>&#9632;</span> delayed &nbsp;"
-            "<span style='color:#16a34a'>&#9632;</span> moved by repair &nbsp;"
-            "<span style='color:#dc2626'>&#9632;</span> clash<br>"
-            "Orange edge: M4 expects it to run late. Drag a bar to another gate to move it."
+            theme.legend(
+                [
+                    (theme.ACCENT, "planned"),
+                    (theme.WARN, "delayed"),
+                    (theme.GOOD, "moved by repair"),
+                    (theme.BAD, "clash"),
+                ]
+            )
+            + "<br>Orange edge: M4 expects it to run late. Drag a bar to another gate to move it."
         )
         legend.setObjectName("muted")
         legend.setWordWrap(True)

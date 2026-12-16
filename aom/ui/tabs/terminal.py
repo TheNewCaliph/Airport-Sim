@@ -29,8 +29,10 @@ class TerminalTab(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.counters = BarChart("Check-in counter queues (circular queues)", "#0ea5e9")
-        self.lanes = BarChart("Security lane queues (deques; last bar = business lane)", "#8b5cf6")
+        self.counters = BarChart("Check-in counter queues (circular queues)", theme.CHART_COUNTERS)
+        self.lanes = BarChart(
+            "Security lane queues (deques; last bar = business lane)", theme.CHART_LANES
+        )
         self.plan = BarChart(
             "Security lanes per hour (bars) and check-in counters / 3 (lines)", theme.ACCENT
         )
