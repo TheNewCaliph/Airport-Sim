@@ -90,7 +90,7 @@ class MainWindow(QMainWindow):
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.view)
         split.addWidget(self.tabs)
-        split.setSizes([300, 600])
+        split.setSizes([380, 520])
         self.setCentralWidget(split)
         self._toolbar()
         self._wire()
@@ -233,12 +233,38 @@ class MainWindow(QMainWindow):
             self.reset_requested.emit(seed, self.flights)
 
     def _flight_clicked(self, flight_id: str) -> None:
+        """Jump to the flight's forecast in Delays, or say why there is none.
+
+        Only the visible tab is refreshed each tick, so the Delays table is filled
+        here first. It lists M4's forecasts, which cover flights still to depart;
+        an aircraft that has landed or is parked has no row, and the status bar
+        says so instead of switching to a tab that would not show it.
+        """
+        if self.snapshot is not None:
+            self.delays.show_snapshot(self.snapshot)
         for row in range(self.delays.flights.rowCount()):
             item = self.delays.flights.item(row, 0)
             if item is not None and item.text() == flight_id:
                 self.delays.flights.selectRow(row)
                 self.tabs.setCurrentWidget(self.delays)
                 return
+        flight = next(
+            (
+                f
+                for f in (self.snapshot.flights if self.snapshot else ())
+                if f.flight_id == flight_id
+            ),
+            None,
+        )
+        if flight is None:
+            return
+        phase = (flight.phase or "").replace("_", " ")
+        gate = f", gate {flight.gate_id}" if flight.gate_id else ""
+        late = f", {flight.delay} min late" if flight.delay else ", on time"
+        self.statusBar().showMessage(
+            f"{flight_id}  {flight.origin} to {flight.destination}: {phase}{gate}{late}. "
+            "No delay forecast: M4 forecasts flights still to depart."
+        )
 
     # ------------------------------------------------------------- updates
 
