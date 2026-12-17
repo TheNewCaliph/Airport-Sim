@@ -60,8 +60,11 @@ class GateModule:
         EventType.GATE_CONFLICT,
     )
 
-    def __init__(self, repair_steps: int = MAX_STEPS) -> None:
+    def __init__(
+        self, repair_steps: int = MAX_STEPS, full_node_limit: int = FULL_NODE_LIMIT
+    ) -> None:
         self.repair_steps = repair_steps
+        self.full_node_limit = full_node_limit
         self.loaded = False
         self.gates: list[Gate] = []
         self.turns: list[GateTurn] = []
@@ -231,7 +234,7 @@ class GateModule:
                 if not allow_remote:
                     values = [g for g in values if not self.gates[g].remote]
                 domains.append(values)
-            limit = FULL_NODE_LIMIT if allow_remote else CONTACT_NODE_LIMIT
+            limit = self.full_node_limit if allow_remote else CONTACT_NODE_LIMIT
             result = solve(domains, neighbors, cost=cost, node_limit=limit)
             self._count(result)
             if result.assignment is not None:

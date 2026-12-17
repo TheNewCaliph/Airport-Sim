@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -49,6 +49,7 @@ from aom.ui.tabs.terminal import TerminalTab
 from aom.ui.worker import EngineWorker
 
 SPEEDS = ("1x", "10x", "60x")
+TAB_REFRESH_MS = 200  # the visible tab is redrawn at most five times a second
 
 
 class MainWindow(QMainWindow):
@@ -87,6 +88,12 @@ class MainWindow(QMainWindow):
         ):
             self.tabs.addTab(widget, name)
         self.tabs.currentChanged.connect(lambda _: self._render())
+        # Tables are slow to rebuild, so at 60x the tab is redrawn on this timer, not
+        # every simulated minute. The clock and the airport view still update every minute.
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(TAB_REFRESH_MS)
+        self._render_timer.timeout.connect(self._render)
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.view)
         split.addWidget(self.tabs)
@@ -256,10 +263,12 @@ class MainWindow(QMainWindow):
         self.snapshot = snapshot
         self.clock.setText(f" {theme.clock(snapshot.clock)} ")
         self.view.show_snapshot(snapshot)
-        self._render()
+        if not self._render_timer.isActive():
+            self._render_timer.start()
+        self.worker.taken()  # drawn: the engine may send the next minute
 
     def _render(self) -> None:
-        """Only the visible tab is redrawn each tick, so 60x stays smooth. O(tab)."""
+        """Redraw the visible tab only, at most every TAB_REFRESH_MS, so 60x stays smooth."""
         snapshot = self.snapshot
         if snapshot is None:
             return
