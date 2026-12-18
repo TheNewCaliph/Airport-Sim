@@ -31,7 +31,8 @@ def balanced_weights(y: np.ndarray, classes: int) -> np.ndarray:
     """alpha_k = N / (classes * count_k): rare classes count for more. O(n)."""
     counts = np.bincount(y, minlength=classes).astype(float)
     counts[counts == 0] = 1.0
-    return len(y) / (classes * counts)
+    weights: np.ndarray = len(y) / (classes * counts)
+    return weights
 
 
 @dataclass(slots=True)
