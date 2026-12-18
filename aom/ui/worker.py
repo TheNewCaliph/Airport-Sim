@@ -15,11 +15,27 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
+from aom.engine.bus import Module
 from aom.engine.simulator import SPEEDS, Simulator
 from aom.experiments.run import build_modules
 from aom.model.entities import Event
 from aom.model.generator import DayConfig, generate_day
 from aom.model.state import AirportState
+from aom.modules.gates.module import GateModule
+
+# A day the gate search can solve needs about one node per turn (under 200 at 300
+# flights); one it cannot solve runs to the limit and falls back to first fit and
+# holds anyway. The experiments keep the full 200,000; on screen that froze the
+# dashboard for seconds at 300 flights, so the live run stops at 20,000.
+LIVE_NODE_LIMIT = 20_000
+
+
+def live_modules() -> list[Module]:
+    """The experiments' modules, with the gate search capped for a live run. O(m)."""
+    return [
+        GateModule(full_node_limit=LIVE_NODE_LIMIT) if isinstance(m, GateModule) else m
+        for m in build_modules()
+    ]
 
 
 class EngineWorker(QObject):
@@ -37,6 +53,10 @@ class EngineWorker(QObject):
         self.timer: QTimer | None = None
         self.running = False
         self.speed = SPEEDS[1]
+        # True from sending a minute until the window says it has drawn it. The clock
+        # waits meanwhile, so a slow PC runs the day slower instead of piling up minutes
+        # the window has not drawn yet (which froze it for tens of seconds).
+        self.awaiting = False
 
     @Slot()
     def start(self) -> None:
@@ -47,8 +67,9 @@ class EngineWorker(QObject):
 
     def build(self) -> None:
         self.status.emit(f"Building day (seed {self.seed}, {self.flights} flights)...")
+        self.awaiting = False
         state = generate_day(self.seed, DayConfig(n_flights=self.flights))
-        self.sim = Simulator(state, build_modules(), seed=self.seed)
+        self.sim = Simulator(state, live_modules(), seed=self.seed)
         snapshot = self.sim.step_minute()
         self.loaded.emit(
             {
@@ -68,14 +89,22 @@ class EngineWorker(QObject):
     @Slot()
     def tick(self) -> None:
         """Advance one simulated minute and publish it. O(events that minute)."""
-        if self.sim is None:
-            return
+        if self.sim is None or self.awaiting:
+            return  # the window is still drawing the last minute; try on the next tick
         snapshot = self.sim.step_minute()
         if snapshot is None:
             self.pause()
             self.status.emit("End of day.")
             return
+        self.awaiting = True
         self.snapshot_ready.emit(snapshot)
+
+    def taken(self) -> None:
+        """Called by the window once it has drawn a minute; the clock may move on. O(1).
+
+        It only sets a flag, so the window may call it directly from its own thread.
+        """
+        self.awaiting = False
 
     @Slot()
     def play(self) -> None:
@@ -113,6 +142,7 @@ class EngineWorker(QObject):
         if self.sim is not None:
             self.sim.commands.put(event)
             if not self.running:
+                self.awaiting = False  # paused: apply the command now
                 self.tick()
 
     @Slot(object)
