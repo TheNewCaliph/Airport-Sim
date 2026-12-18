@@ -326,3 +326,99 @@ against about 25 ms without the stand cache.
   minute and rebuilt for the next.
 
 `tests/ui/test_review_fixes.py` covers the three fixes in 10.5.
+
+## 11. Camera and solid aircraft
+
+A third pass. Sections 6 and 10 still hold except where noted.
+
+### 11.1 The camera
+
+The fit (6.1) is now the camera-free view. Zoom and pan are a second
+transform applied after it, so zooming never re-fits and the field cannot
+drift.
+
+- **Zoom** with the wheel, the `+`/`–` buttons or the `+`/`-` keys, between
+  1x (the whole field) and 6x. The wheel zooms about the pointer: whatever
+  is under it stays under it.
+- **Pan** by dragging the field, or with the arrow keys. A press that moves
+  less than 4 px is still a click, so selecting an aircraft works as before.
+- **Follow** with the FOLLOW button or `F`: the camera eases onto the
+  selected aircraft and tracks it from its stand to the air. Turning it on
+  pulls in to at least 2.8x. Touching the camera by hand turns it off, and
+  it lets go by itself when the aircraft leaves the field.
+- **RESET**, `R`, or a double-click returns the whole field.
+- The middle of the view is held over the airport, which here means the
+  field plus the approach and the climb-out, so the view can be pushed
+  around freely but never off into empty grass. At rest the offset is zero,
+  which is exactly the fit.
+
+### 11.2 Keeping it smooth
+
+Repainting the ground is the expensive part of a frame, so the cached
+layers are not rebuilt while the camera moves. They are painted
+``CACHE_EDGE`` (110 px) wider than the widget on every side and, between
+rebuilds, drawn through the transform that takes them from the camera they
+were built at to the camera now. They are repainted sharp every 180 ms, or
+at once if the camera has run further than that spare edge. Hit-testing
+follows the same transform, so an aircraft is always clickable where it is
+drawn, mid-gesture included.
+
+Measured offscreen on two cores, with 52 aircraft on the field:
+
+| Size | Still | Panning |
+|---|---|---|
+| 1300 x 300 | 6 ms | 8-11 ms |
+| 1600 x 520 | 7-8 ms | 11-13 ms |
+| 2560 x 700 | 8-10 ms | 12-21 ms |
+
+### 11.3 Aircraft as solid bodies
+
+Each part of an aircraft is now given in its own frame as (x, y, z) and
+rotated about its own axes before projection (``_solid``), so pitch and
+roll are real rotations rather than a trick of the drawing.
+
+- **Pitch** (``attitude``): an approach holds a 2 degree deck angle and
+  flares to 9 degrees over its last fifth; the nose comes down over the
+  first sixth of the landing roll; a take-off is level until ``ROTATE_AT``,
+  then rotates to an 11 degree climb.
+- **Roll** (``bank``): taken from how fast the route is turning, up to 27
+  degrees, and only in the air. The approach now flies a base leg and a
+  banked turn onto final rather than a straight line, which is what makes
+  it read as flight. Wings are level by short final.
+- **Landing gear**: three legs with wheels hold the belly 1.5 units off the
+  ground, and fold away over the first part of the climb.
+- **Livery**: engine cowls, winglets and a band on the rear fuselage in the
+  airline's colour (`theme.AIRLINES`). The fin keeps the flight's status
+  colour, so an airline's paint never hides whether it is running late.
+- **Tyre smoke** puffs from the main gear for the moment of touchdown, and
+  **jet blast** streams behind the engines during the take-off roll.
+- The silhouette was redrawn with less wing sweep, a smaller tailplane and
+  winglets, so it reads as an airliner rather than a fighter.
+
+### 11.4 Tests added
+
+`tests/ui/test_airport_camera.py`, 31 tests:
+
+- the deck angle, the flare, the nose coming down, rotation and the gear
+  folding away, and that an aircraft on its wheels is level;
+- only an aircraft in the air banks, the turn onto final does bank, it
+  never exceeds the limit, and the wings are level by short final;
+- a banked aircraft really is drawn with one wingtip higher, and a flaring
+  one with its nose above its tail;
+- airline colours, including the neutral one for an airline with no colour;
+- the view starts fitted and resets to it; zoom holds what is under the
+  pointer at several points; zoom stops at its limits; the view cannot be
+  pushed off the airport however far it is dragged;
+- the wheel zooms, dragging pans, a click still selects and a drag does
+  not, and the keyboard drives all of it;
+- the HUD buttons work and pressing one does not select an aircraft;
+- follow centres the aircraft, pulls in, lets go when it leaves, and stops
+  when the camera is touched by hand;
+- a moving camera does not repaint the ground every frame, a camera that
+  jumps repaints at once, aircraft stay clickable where they are drawn
+  while the camera moves, and no corner of the widget is ever left
+  unpainted at any zoom.
+
+The live driver that exercises the real dashboard grew from 45 to 60
+checks, covering the wheel, dragging, the frame-time budget while panning,
+the rebuild count, follow, the HUD buttons and the keyboard.
