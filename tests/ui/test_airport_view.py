@@ -15,6 +15,9 @@ from PySide6.QtWidgets import QApplication
 from aom.engine.snapshot import FlightView, Snapshot
 from aom.ui import theme
 from aom.ui.airport_view import (
+    BODY,
+    GEAR_H,
+    LIFT,
     MAX_ALTITUDE,
     NEXT_PHASE,
     PHASE_NAMES,
@@ -169,11 +172,14 @@ def test_an_airborne_aircraft_is_drawn_above_its_shadow(app: QApplication) -> No
     assert body.y() < shadow.y() - 10  # visibly in the air
 
 
-def test_a_parked_aircraft_sits_on_its_stand(app: QApplication) -> None:
+def test_a_parked_aircraft_stands_on_its_gear_over_its_stand(app: QApplication) -> None:
+    """Right over the stand, and held off the ground by its landing gear."""
     view = view_with(app, [flight("AG1", "at_gate", 0.0, "B1")])
     body = dict((fid, pt) for pt, fid in view._hits)["AG1"]
     stand = view.project(*view.stands["B1"])
-    assert body.x() == pytest.approx(stand.x()) and body.y() == pytest.approx(stand.y())
+    unit = view._unit(*view.stands["B1"])
+    assert body.x() == pytest.approx(stand.x())
+    assert body.y() == pytest.approx(stand.y() - (GEAR_H + BODY) * LIFT * unit, abs=0.5)
 
 
 def test_landing_and_take_off_both_head_west(app: QApplication) -> None:
