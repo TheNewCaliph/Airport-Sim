@@ -77,6 +77,22 @@ VEHICLE_SHADE = "#7b8794"
 SIGN_RED = "#c8102e"  # mandatory sign at the holding point
 SIGN_YELLOW = "#f2c230"
 SIGN_BLACK = "#111111"
+GEAR = "#3a424d"  # landing-gear legs
+TYRE = "#15191f"
+SMOKE = "#d7dde4"  # tyre smoke at touchdown
+BLAST = "#9fb0c4"  # jet blast behind the engines on the take-off roll
+# Airline colours for cowls, winglets and the fuselage cheatline. The fin keeps
+# the flight's status colour, so the airline never hides whether it is late.
+AIRLINES = {
+    "PK": "#0e7a3c",
+    "EK": "#d71920",
+    "QR": "#6d0b3b",
+    "FZ": "#f26522",
+    "G9": "#00867d",
+    "9P": "#6b2fb5",
+    "PA": "#1d4ed8",
+    "ER": "#0ea5e9",
+}
 SHADOW = "#000000"
 LANDING_LIGHT = "#fff8e1"
 EDGE_LIGHT = "#fff4d6"  # runway edge and approach lights
