@@ -88,11 +88,18 @@ class MainWindow(QMainWindow):
         ):
             self.tabs.addTab(widget, name)
         self.tabs.currentChanged.connect(lambda _: self._render())
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(self.view)
-        split.addWidget(self.tabs)
-        split.setSizes([380, 520])
-        self.setCentralWidget(split)
+        self.split = QSplitter(Qt.Orientation.Vertical)
+        self.split.addWidget(self.view)
+        self.split.addWidget(self.tabs)
+        # Neither pane may be dragged shut: collapsing the tabs used to leave
+        # the handle on the window edge with no way to pull it back.
+        self.split.setChildrenCollapsible(False)
+        self.view.setMinimumHeight(260)
+        self.tabs.setMinimumHeight(300)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 4)
+        self.split.setSizes([430, 500])
+        self.setCentralWidget(self.split)
         self._toolbar()
         self._wire()
         self._start_engine()
@@ -119,6 +126,11 @@ class MainWindow(QMainWindow):
         bar.addAction("Inject storm").triggered.connect(self._storm)
         bar.addAction("Cancel flight").triggered.connect(self._cancel_dialog)
         bar.addAction("Reset day").triggered.connect(self._reset)
+        bar.addSeparator()
+        self.full_action = bar.addAction("Full airfield")
+        self.full_action.setShortcut("F11")
+        self.full_action.setToolTip("Give the airfield the whole window (F11)")
+        self.full_action.triggered.connect(self._full_airfield)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
@@ -126,6 +138,11 @@ class MainWindow(QMainWindow):
         self.status_label.setObjectName("muted")
         bar.addWidget(self.status_label)
         self.running = False
+        self.resume_after_call = False
+        self.day_over = False
+        self.day_label = QLabel("")
+        self.day_label.setObjectName("muted")
+        self.statusBar().addPermanentWidget(self.day_label)  # never overwritten by a message
 
     def _wire(self) -> None:
         self.operations.move_requested.connect(
@@ -141,19 +158,26 @@ class MainWindow(QMainWindow):
             lambda name: self._module_call("rebooking", lambda m: m.set_algorithm(name))
         )
         self.rebooking.compare_requested.connect(
-            lambda: self._module_call("rebooking", lambda m: m.compare_algorithms())
+            lambda: self._module_call(
+                "rebooking",
+                lambda m: m.compare_algorithms(),
+                busy="Running all five searches over the same passengers...",
+            )
         )
         self.terminal.reoptimise_requested.connect(
             lambda: self._module_call(
                 "terminal",
                 lambda m: m.optimise(self.snapshot.clock if self.snapshot else 0),
+                busy="Annealing a new staffing plan...",
             )
         )
         self.terminal.lanes_set.connect(
             lambda hour, lanes: self._module_call("terminal", lambda m: m.set_lanes(hour, lanes))
         )
         self.slots.compare_requested.connect(
-            lambda: self._module_call("slots", lambda m: m.compare())
+            lambda: self._module_call(
+                "slots", lambda m: m.compare(), busy="Re-searching with each switch off..."
+            )
         )
         self.view.flight_clicked.connect(self._flight_clicked)
 
@@ -178,24 +202,67 @@ class MainWindow(QMainWindow):
     def _command(self, event: Event) -> None:
         self.command_requested.emit(event)
 
-    def _module_call(self, name: str, action: Callable[[Any], object]) -> None:
+    def _module_call(self, name: str, action: Callable[[Any], object], busy: str = "") -> None:
+        """Ask a module to do something on the engine thread.
+
+        Some of these take seconds (comparing five searches over a cancelled
+        flight's passengers, re-annealing the staffing plan). The engine cannot
+        tick while one runs, so the clock would simply stop with no explanation
+        and the dashboard would look dead. For those, say what is happening and
+        pause the clock first, then start it again when the answer arrives.
+        """
         worker = self.worker
 
         def run(state: AirportState) -> None:
             action(worker.module(name))
 
+        if busy:
+            self.resume_after_call = self.running
+            if self.running:
+                self.running = False
+                self.play_action.setText("Play")
+                self.pause_requested.emit()
+            self.statusBar().showMessage(f"{busy} The clock waits until it is done.")
+            QApplication.processEvents()  # let that message reach the screen first
         self.call_requested.emit(run)
 
     def _toggle(self) -> None:
+        if self.day_over and not self.running:
+            self.statusBar().showMessage("The day is over. Reset day to run another one.")
+            return
         self.running = not self.running
         self.play_action.setText("Pause" if self.running else "Play")
         (self.play_requested if self.running else self.pause_requested).emit()
         self.statusBar().showMessage("Running." if self.running else "Paused.")
 
+    def _full_airfield(self) -> None:
+        """Hand the whole window to the airfield, and give it back. O(1)."""
+        showing = not self.tabs.isVisible()
+        self.tabs.setVisible(showing)
+        self.full_action.setText("Full airfield" if showing else "Show tabs")
+        if showing:
+            self.split.setSizes([430, 500])
+
+    def _ready_for_dialog(self) -> None:
+        """Bring the window forward before a modal dialog opens on top of it.
+
+        A modal dialog that opens behind an inactive window looks exactly like
+        a frozen app: the dashboard stops taking clicks and nothing says why.
+        """
+        self.raise_()
+        self.activateWindow()
+        QApplication.processEvents()
+
     def _storm(self) -> None:
         now = self.snapshot.clock if self.snapshot else 0
+        self._ready_for_dialog()
         hour, ok = QInputDialog.getInt(
-            self, "Inject storm", "Storm at hour:", max(14, now // 60 + 1), 0, 23
+            self,
+            "Inject storm",
+            "Storm at hour (08 and 20 are the busiest, so they make a slot game):",
+            max(8, now // 60 + 1),
+            0,
+            23,
         )
         if ok:
             self._set_weather(hour, "storm")
@@ -214,6 +281,7 @@ class MainWindow(QMainWindow):
             for f in self.snapshot.flights
             if f.status not in ("departed", "arrived", "cancelled")
         ]
+        self._ready_for_dialog()
         choice, ok = QInputDialog.getItem(self, "Cancel flight", "Flight:", options, 0, False)
         if ok and choice:
             self._cancel(choice)
@@ -224,11 +292,17 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentWidget(self.rebooking)
 
     def _reset(self) -> None:
+        self._ready_for_dialog()
         seed, ok = QInputDialog.getInt(self, "Reset day", "Seed:", self.seed, 0, 10_000)
         if ok:
             self.seed = seed
             self.running = False
+            self.day_over = False
             self.play_action.setText("Play")
+            self.play_action.setEnabled(True)
+            self.day_label.setText("")
+            self.view.selected = None  # a new day: the old selection is gone
+            self.view.follow = False
             self.reset_requested.emit(seed, self.flights)
 
     def _flight_clicked(self, flight_id: str) -> None:
@@ -275,14 +349,33 @@ class MainWindow(QMainWindow):
         self.status_label.setText(f"seed {info['seed']}  |  {info['summary']}")
 
     def _status(self, text: str) -> None:
-        """Show the engine's message; at the end of the day the clock has stopped, so say Play."""
+        """Show the engine's message, and remember when the day has finished.
+
+        The status bar is overwritten by the next message, so the end of the
+        day also goes to a permanent label; otherwise a few clicks later there
+        is nothing on screen saying the clock has stopped for good.
+        """
         self.statusBar().showMessage(text)
         if text.startswith("End of day"):
+            self.day_over = True
             self.running = False
             self.play_action.setText("Play")
+            self.play_action.setEnabled(False)
+            when = theme.clock(self.snapshot.clock) if self.snapshot else ""
+            self.day_label.setText(f"Day complete at {when}  |  Reset day to run another")
+        elif text.startswith("Ready"):
+            self.day_over = False
+            self.play_action.setEnabled(True)
+            self.day_label.setText("")
 
     def _snapshot(self, snapshot: Snapshot) -> None:
         self.snapshot = snapshot
+        if self.resume_after_call:  # a slow call has answered: start the clock again
+            self.resume_after_call = False
+            if not self.day_over:
+                self.running = True
+                self.play_action.setText("Pause")
+                self.play_requested.emit()
         self.clock.setText(f" {theme.clock(snapshot.clock)} ")
         self.view.show_snapshot(snapshot)
         self._render()
