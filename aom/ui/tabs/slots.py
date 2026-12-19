@@ -129,8 +129,15 @@ class SlotsTab(QWidget):
             "first-come-first-served; red zone: pushed past the window)"
         )
         QVBoxLayout(board).addWidget(self.board)
+        self.empty = QLabel("")
+        self.empty.setObjectName("muted")
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.empty.setVisible(False)
         left = QGroupBox("Moves (alpha-beta with iterative deepening)")
-        QVBoxLayout(left).addWidget(self.turns)
+        ll = QVBoxLayout(left)
+        ll.addWidget(self.turns)
+        ll.addWidget(self.empty)
         right = QGroupBox("Pruning, transposition table and move ordering")
         rl = QVBoxLayout(right)
         rl.addWidget(self.comparison)
@@ -151,14 +158,17 @@ class SlotsTab(QWidget):
         games = list(part.get("games", ()))
         labels = [
             f"{theme.clock(g['window'][0])}-{theme.clock(g['window'][1])}  {g['airline_a']} vs "
-            f"{g['airline_b'] or '-'}"
+            f"{g['airline_b'] or '-'}" + ("" if g.get("turns") else "  (no contest)")
             for g in games
         ]
         if [self.picker.itemText(i) for i in range(self.picker.count())] != labels:
             self.games = games
             self.picker.clear()
             self.picker.addItems(labels)
-            self.picker.setCurrentIndex(len(labels) - 1)
+            # Open on the most recent window that was actually played, so the
+            # moves and the search are on screen rather than an empty table.
+            played = [k for k, g in enumerate(games) if g.get("turns")]
+            self.picker.setCurrentIndex(played[-1] if played else len(labels) - 1)
             self._all()
         comparison = part.get("comparison")
         if isinstance(comparison, Mapping):
@@ -201,13 +211,35 @@ class SlotsTab(QWidget):
                 for i, t in enumerate(turns)
             ],
         )
+        self.empty.setVisible(bool(game) and not self._turns())
+        self.turns.setVisible(not self.empty.isVisible())
+        if game and not self._turns():
+            self.empty.setText(
+                f"No game was played for this window. {self._why(game)}\n\n"
+                "The slot board above still shows who leaves when: everyone keeps "
+                "first-come-first-served order.\n\n"
+                "Pick a window marked otherwise, or inject a storm at a busy hour "
+                "(08:00 or 20:00) to make two airlines contend for the same slots."
+            )
         if game:
             self.summary.setText(
                 f"Game value U(A) = {game.get('utility')}; nodes {game.get('nodes')}, cut-offs "
                 f"{game.get('cutoffs')}, table hits {game.get('tt_hits')}. "
                 "Delay cost with the game "
                 f"{game.get('game_cost')} vs first-come-first-served {game.get('fcfs_cost')}."
+                if self._turns()
+                else "No search ran for this window, so there is nothing to compare."
             )
+
+    @staticmethod
+    def _why(game: Mapping[str, Any]) -> str:
+        """Why a window produced no game. O(1)."""
+        if not game.get("airline_b"):
+            return "Only one airline wanted these slots, so there was nothing to play for."
+        return (
+            "Every slot in the window was already held by an airline that is not "
+            "one of the two contenders, so no slot was left to fight over."
+        )
 
     def _step(self) -> None:
         self.step = min(self.step + 1, len(self._turns()))

@@ -13,23 +13,35 @@ from collections.abc import Mapping, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFont, QPainter, QPen
-from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QVBoxLayout, QWidget
 
 from aom.engine.snapshot import Snapshot
 from aom.ui import theme
-from aom.ui.widgets import BarChart, Kpi, module_part
+from aom.ui.widgets import BarChart, Kpi, module_part, scrolled
 
 
 class TreeView(QWidget):
     """Draws the top levels of a binary tree given as rows of keys (None for gaps)."""
 
+    CAPTION = 16.0  # a band at the bottom kept clear for the caption
+
     def __init__(self) -> None:
         super().__init__()
         self.levels: Sequence[Sequence[str | None]] = []
+        self.caption = ""
         self.setMinimumHeight(230)
 
     def set_levels(self, levels: Sequence[Sequence[str | None]]) -> None:
         self.levels = levels
+        self.update()
+
+    def set_caption(self, text: str) -> None:
+        """The line under the tree. O(1).
+
+        It is drawn inside this widget rather than laid out beneath it, so the
+        bottom row of nodes can never be painted over it.
+        """
+        self.caption = text
         self.update()
 
     def paintEvent(self, event: object) -> None:  # noqa: N802 (Qt's name)
@@ -40,10 +52,17 @@ class TreeView(QWidget):
         font.setPointSizeF(6.5)
         p.setFont(font)
         rows = len(self.levels)
+        if self.caption:  # drawn first, in a band the tree is not allowed into
+            p.setPen(theme.colour(theme.MUTED))
+            p.drawText(
+                QRectF(6, self.height() - self.CAPTION, self.width() - 12, self.CAPTION),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                self.caption,
+            )
         if not rows:
             p.end()
             return
-        gap = (self.height() - 20) / rows
+        gap = (self.height() - 20 - self.CAPTION) / rows
         places: list[list[QPointF | None]] = []
         for depth, level in enumerate(self.levels):
             width = self.width() / len(level)
@@ -53,8 +72,12 @@ class TreeView(QWidget):
             places.append(row)
         p.setPen(QPen(theme.colour(theme.TREE_LINE), 1))
         for depth in range(1, rows):
+            above = places[depth - 1]
             for i, point in enumerate(places[depth]):
-                parent = places[depth - 1][i // 2]
+                # A level is normally twice the one above it; never assume it,
+                # because an odd row would raise inside a paint event and take
+                # the whole tab down with it.
+                parent = above[i // 2] if i // 2 < len(above) else None
                 if point is not None and parent is not None:
                     p.drawLine(parent, point)
         for depth, level in enumerate(self.levels):
@@ -80,7 +103,10 @@ class InspectorTab(QWidget):
         super().__init__()
         self.tree = TreeView()
         self.chains = BarChart(
-            "Buckets holding 0, 1, 2, ... flights (separate chaining)", theme.CHART_BUCKETS
+            "Buckets holding 0, 1, 2, ... flights (separate chaining)",
+            theme.CHART_BUCKETS,
+            unit="buckets",
+            key="x: how many flights share a bucket",
         )
         self.kpis = {
             k: Kpi(c)
@@ -96,18 +122,21 @@ class InspectorTab(QWidget):
         tiles = QHBoxLayout()
         for widget in self.kpis.values():
             tiles.addWidget(widget)
-        self.rotations = QLabel("-")
-        self.rotations.setObjectName("muted")
         tree = QGroupBox("Departure-time AVL tree (key: estimated time, flight), top five levels")
         tl = QVBoxLayout(tree)
         tl.addWidget(self.tree)
-        tl.addWidget(self.rotations)
         hashes = QGroupBox("Flight-id hash table")
         QVBoxLayout(hashes).addWidget(self.chains)
+        inner = QWidget()
+        stack = QVBoxLayout(inner)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.addLayout(tiles)
+        stack.addWidget(tree, 3)
+        stack.addWidget(hashes, 1)
+        inner.setMinimumHeight(440)
         layout = QVBoxLayout(self)
-        layout.addLayout(tiles)
-        layout.addWidget(tree, 3)
-        layout.addWidget(hashes, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scrolled(inner))
 
     def show_snapshot(self, snapshot: Snapshot) -> None:
         """Refresh from a new minute. O(2^levels + buckets)."""
@@ -128,7 +157,7 @@ class InspectorTab(QWidget):
         self.chains.set_data(chains, [str(i) for i in range(len(chains))])
         r = data.get("rotations", {})
         assert isinstance(r, Mapping)
-        self.rotations.setText(
+        self.tree.set_caption(
             f"Rotations so far: LL {r.get('LL')}, RR {r.get('RR')}, LR {r.get('LR')}, RL "
             f"{r.get('RL')}. "
             "Delays delete and re-insert keys, so the tree rebalances as the day goes on."

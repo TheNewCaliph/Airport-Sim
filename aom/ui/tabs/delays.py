@@ -40,7 +40,7 @@ class WeatherStrip(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setMinimumHeight(54)
+        self.setMinimumHeight(66)
         self.observed: Sequence[str | None] = [None] * 24
         self.forecast: Sequence[Sequence[float]] = []
         self.hour = 0
@@ -55,7 +55,7 @@ class WeatherStrip(QWidget):
     def paintEvent(self, event: object) -> None:  # noqa: N802 (Qt's name)
         p = QPainter(self)
         w = self.width() / 24
-        h = self.height() - 14
+        h = self.height() - 26  # room for the hour labels and the key
         font = QFont()
         font.setPointSizeF(7)
         p.setFont(font)
@@ -80,7 +80,20 @@ class WeatherStrip(QWidget):
                 p.setPen(theme.colour(theme.BAD))
                 p.drawRect(QRectF(x + 1, 0, w - 3, h - 1))
             p.setPen(theme.colour(theme.MUTED))
-            p.drawText(QRectF(x, h, w, 14), Qt.AlignmentFlag.AlignCenter, f"{hour:02d}")
+            p.drawText(QRectF(x, h, w, 12), Qt.AlignmentFlag.AlignCenter, f"{hour:02d}")
+        cursor = 4.0  # a key, so the two colours are not a guess
+        for state in STATES:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(theme.colour(theme.WEATHER[state]))
+            p.drawRect(QRectF(cursor, h + 15, 8, 8))
+            p.setPen(theme.colour(theme.MUTED))
+            advance = p.fontMetrics().horizontalAdvance(state)
+            p.drawText(
+                QRectF(cursor + 11, h + 13, advance + 6, 12),
+                Qt.AlignmentFlag.AlignLeft,
+                state,
+            )
+            cursor += 19 + advance
         p.end()
 
     def hour_at(self, x: float) -> int:
