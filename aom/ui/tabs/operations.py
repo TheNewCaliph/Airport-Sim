@@ -184,6 +184,7 @@ class OperationsTab(QWidget):
         solver_layout = QVBoxLayout(solver)
         self.solver = QLabel("-")
         self.solver.setWordWrap(True)
+        self.solver.setMinimumHeight(54)  # three lines, so none hides behind the button
         solver_layout.addWidget(self.solver)
         undo = QPushButton("Undo last manual move")
         undo.clicked.connect(self.undo_requested)
@@ -192,6 +193,7 @@ class OperationsTab(QWidget):
         messages = QGroupBox("Conflicts and rejected moves")
         messages_layout = QVBoxLayout(messages)
         self.messages = QListWidget()
+        self.messages.setMinimumHeight(90)
         messages_layout.addWidget(self.messages)
         side.addWidget(messages, 1)
         legend = QLabel(
@@ -207,13 +209,23 @@ class OperationsTab(QWidget):
         )
         legend.setObjectName("muted")
         legend.setWordWrap(True)
+        legend.setMinimumHeight(legend.sizeHint().height())
         side.addWidget(legend)
         layout = QHBoxLayout(self)
         layout.addWidget(scroll, 3)
         holder = QWidget()
         holder.setLayout(side)
-        holder.setMaximumWidth(330)
-        layout.addWidget(holder, 1)
+        # The column is scrolled rather than squeezed. Without this, a short
+        # window shrinks the panels below the height their text needs and the
+        # KPI numbers, the solver's last line and the legend are all sliced.
+        column = QScrollArea()
+        column.setWidgetResizable(True)
+        column.setFrameShape(QScrollArea.Shape.NoFrame)
+        column.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        column.setWidget(holder)
+        column.setMinimumWidth(300)
+        column.setMaximumWidth(348)
+        layout.addWidget(column)
 
     def show_snapshot(self, snapshot: Snapshot, gates: list[str]) -> None:
         """Refresh from a new minute. O(turns)."""
@@ -232,8 +244,8 @@ class OperationsTab(QWidget):
             f"Repairs: {stats.get('repairs', 0)} ({stats.get('repair_steps', 0)} min-conflicts "
             "steps), "
             f"re-solves {stats.get('resolves', 0)}, holds {stats.get('holds', 0)}<br>"
-            f"Manual moves {stats.get('manual_moves', 0)}, rejected {stats.get('rejected', 0)}, "
-            f"undo depth {part.get('undo_depth', 0)}"
+            f"Manual moves {stats.get('manual_moves', 0)}, undone {stats.get('undos', 0)}, "
+            f"rejected {stats.get('rejected', 0)}, undo depth {part.get('undo_depth', 0)}"
         )
         lines = [f"clash at {c['gate']}: {c['turn']}" for c in part.get("conflicts", ())]
         lines += [f"rejected: {r}" for r in part.get("rejections", ())]

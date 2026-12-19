@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from aom.engine.snapshot import Snapshot
 from aom.ui import theme
-from aom.ui.widgets import BarChart, Kpi, module_part
+from aom.ui.widgets import BarChart, Kpi, module_part, scrolled
 
 
 class TerminalTab(QWidget):
@@ -29,12 +29,23 @@ class TerminalTab(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.counters = BarChart("Check-in counter queues (circular queues)", theme.CHART_COUNTERS)
+        self.counters = BarChart(
+            "Check-in counter queues (circular queues)",
+            theme.CHART_COUNTERS,
+            unit="waiting",
+            key="x: counter",
+        )
         self.lanes = BarChart(
-            "Security lane queues (deques; last bar = business lane)", theme.CHART_LANES
+            "Security lane queues (deques)",
+            theme.CHART_LANES,
+            unit="waiting",
+            key="x: lane, BIZ = business lane",
         )
         self.plan = BarChart(
-            "Security lanes per hour (bars) and check-in counters / 3 (lines)", theme.ACCENT
+            "Staffing plan by hour",
+            theme.CHART_PLAN,
+            unit="security lanes",
+            key="bars: lanes open, ticks: check-in counters / 3, lit bar: the hour now",
         )
         self.kpis = {
             k: Kpi(c)
@@ -52,6 +63,7 @@ class TerminalTab(QWidget):
             tiles.addWidget(widget)
         self.little = QLabel("-")
         self.little.setObjectName("muted")
+        self.little.setWordWrap(True)
         self.alerts = QListWidget()
         rerun = QPushButton("Re-run staffing optimiser from now")
         rerun.clicked.connect(self.reoptimise_requested)
@@ -87,9 +99,15 @@ class TerminalTab(QWidget):
         body = QHBoxLayout()
         body.addWidget(queues, 1)
         body.addLayout(right, 1)
+        inner = QWidget()
+        stack = QVBoxLayout(inner)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.addLayout(tiles)
+        stack.addLayout(body, 1)
+        inner.setMinimumHeight(430)
         layout = QVBoxLayout(self)
-        layout.addLayout(tiles)
-        layout.addLayout(body, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(scrolled(inner))
 
     def show_snapshot(self, snapshot: Snapshot) -> None:
         """Refresh from a new minute. O(servers + 24)."""
@@ -100,7 +118,7 @@ class TerminalTab(QWidget):
         self.counters.set_data(counters, [str(i + 1) for i in range(len(counters))])
         lanes = list(part.get("lanes", ()))[: int(part.get("open_lanes", 1))]
         lanes.append(int(part.get("priority_lane", 0)))
-        self.lanes.set_data(lanes, [str(i + 1) for i in range(len(lanes) - 1)] + ["J"])
+        self.lanes.set_data(lanes, [str(i + 1) for i in range(len(lanes) - 1)] + ["BIZ"])
         plan: Sequence[int] = part.get("lane_plan", ())
         counter_plan: Sequence[int] = part.get("counter_plan", ())
         self.plan.set_data(
