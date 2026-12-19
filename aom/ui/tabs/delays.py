@@ -83,8 +83,12 @@ class WeatherStrip(QWidget):
             p.drawText(QRectF(x, h, w, 14), Qt.AlignmentFlag.AlignCenter, f"{hour:02d}")
         p.end()
 
+    def hour_at(self, x: float) -> int:
+        """The hour under a point on the strip, always 0..23. O(1)."""
+        return max(0, min(23, int(x // (max(1, self.width()) / 24))))
+
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt's name)
-        hour = int(event.position().x() // (self.width() / 24))
+        hour = self.hour_at(event.position().x())
         menu = QMenu(self)
         for state in STATES:
             action = menu.addAction(f"Set {hour:02d}:00 to {state}")

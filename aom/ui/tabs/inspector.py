@@ -51,7 +51,7 @@ class TreeView(QWidget):
             for i, key in enumerate(level):
                 row.append(None if key is None else QPointF(width * (i + 0.5), 14 + depth * gap))
             places.append(row)
-        p.setPen(QPen(theme.colour("#94a3b8"), 1))
+        p.setPen(QPen(theme.colour(theme.TREE_LINE), 1))
         for depth in range(1, rows):
             for i, point in enumerate(places[depth]):
                 parent = places[depth - 1][i // 2]
@@ -64,8 +64,8 @@ class TreeView(QWidget):
                     continue
                 w = min(84.0, self.width() / len(level) - 2)
                 rect = QRectF(point.x() - w / 2, point.y() - 8, w, 16)
-                p.setPen(QPen(theme.colour("#1e3a8a"), 0.8))
-                p.setBrush(theme.colour("#dbeafe"))
+                p.setPen(QPen(theme.colour(theme.ACCENT), 0.8))
+                p.setBrush(theme.colour(theme.NODE_FILL))
                 p.drawRoundedRect(rect, 4, 4)
                 p.setPen(theme.colour(theme.INK))
                 text = key if w > 60 else key.split(" ")[0]
@@ -80,7 +80,7 @@ class InspectorTab(QWidget):
         super().__init__()
         self.tree = TreeView()
         self.chains = BarChart(
-            "Buckets holding 0, 1, 2, ... flights (separate chaining)", "#0d9488"
+            "Buckets holding 0, 1, 2, ... flights (separate chaining)", theme.CHART_BUCKETS
         )
         self.kpis = {
             k: Kpi(c)

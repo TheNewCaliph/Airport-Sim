@@ -62,7 +62,9 @@ class SlotBoard(QWidget):
             return 10 + w * (minute - start) / (late - start)
 
         p.setPen(QPen(theme.colour(theme.LINE), 1))
-        p.fillRect(QRectF(x(end), 0, x(late) - x(end), self.height()), theme.colour("#fee2e2"))
+        p.fillRect(
+            QRectF(x(end), 0, x(late) - x(end), self.height()), theme.colour(theme.LATE_ZONE)
+        )
         font = QFont()
         font.setPointSizeF(7)
         p.setFont(font)
@@ -75,14 +77,18 @@ class SlotBoard(QWidget):
             row = rows.get(minute, 0)
             rows[minute] = row + 1
             colour = (
-                "#2563eb" if airline == a_name else "#db2777" if airline == b_name else "#94a3b8"
+                theme.AIRLINE_A
+                if airline == a_name
+                else theme.AIRLINE_B
+                if airline == b_name
+                else theme.NEUTRAL
             )
             alpha = 230 if (flight in self.shown or airline not in (a_name, b_name)) else 60
             rect = QRectF(x(minute) - 26, 18 + row * 15, 52, 13)
             p.setBrush(theme.colour(colour, alpha))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(rect, 3, 3)
-            p.setPen(theme.colour("#ffffff"))
+            p.setPen(theme.colour(theme.ON_FILL))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(flight))
         p.end()
 
