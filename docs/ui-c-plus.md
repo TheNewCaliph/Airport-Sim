@@ -422,3 +422,137 @@ roll are real rotations rather than a trick of the drawing.
 The live driver that exercises the real dashboard grew from 45 to 60
 checks, covering the wheel, dragging, the frame-time budget while panning,
 the rebuild count, follow, the HUD buttons and the keyboard.
+
+## 12. The audit pass
+
+A full audit of the running dashboard on a Windows laptop (i5-1135G7, 1920x1080
+at 125% scaling, so a 1536x864 canvas) produced 24 findings and 10
+opportunities. This section records what was changed for each.
+
+### 12.1 Nothing fitted, so nothing could be read
+
+Four findings (the "Today" KPI numbers sliced in half, the gate solver's last
+line hidden behind the Undo button, the Operations legend cut off, the
+Inspector's rotations caption painted over by the bottom row of tree nodes)
+were one defect: a column or a panel shorter than the height its contents
+need, where Qt squeezes children past their minimum and draws them on top of
+one another.
+
+- The Operations side column, and the Terminal and Inspector tab bodies, now
+  sit in scroll areas (`widgets.scrolled`). A short window scrolls; it never
+  slices.
+- `Kpi` refuses to go below the height of its number plus its caption.
+- The solver label reserves its three lines.
+- The AVL tree keeps a band at its foot for the rotations caption and draws it
+  itself, so no row of nodes can ever be laid over it.
+- The splitter cannot be dragged shut either way (`setChildrenCollapsible`),
+  which used to leave the handle on the window edge with the whole dashboard
+  gone and no way back.
+
+### 12.2 Charts that showed shape but no magnitude
+
+Not one chart had a labelled axis, three had bars that touched, and two were
+clipped at their ceiling. `BarChart` was rebuilt once and every chart in the
+app inherited it: an axis with its scale, gridlines behind the bars, a gap
+between them, the value printed on a bar when there are few enough, a
+`nice_ceiling` top so equal values no longer fill the panel, a unit caption
+down the side and a one-line key underneath.
+
+The security lane chart's business lane was labelled `J`, a stray literal; it
+is `BIZ`. The staffing chart's current hour was drawn in the alert red, which
+read as a warning on a dark panel; it is the accent colour and the key says so.
+The weather strip grew a clear/rain/storm key.
+
+### 12.3 Logic
+
+- **An undo counted as another manual move.** `_manual` incremented
+  `manual_moves` on the undo path as well as the move path, so one drag and
+  one undo read "Manual moves 2". Undos are counted separately now and the
+  panel shows both. This is M2's counter, in `aom/modules/gates/module.py`.
+- **A slot window with nothing to play for looked broken.** M7 only searches
+  when two airlines contend for a slot that is actually free; otherwise the
+  record carries no moves. The tab showed an empty table and dead Step and
+  Show all buttons with no explanation. It now opens on the most recent window
+  that was played, marks the others `(no contest)` in the picker, and says in
+  the panel why that window produced no game.
+- **A cell with no value** rendered as a blank, which reads as missing data.
+  It is an em dash.
+- **A table's last column** is stretched, so its centred header floated away
+  from the cells beneath it. Headers are aligned like their cells.
+- **The AVL tree assumed every level is twice the one above it** and would
+  raise inside a paint event on a ragged level, taking the tab down. Guarded.
+
+### 12.4 Freezes, and things that looked like freezes
+
+- Comparing all five rebooking searches takes seconds (25 passengers x 6
+  algorithms). It runs on the engine thread, so the clock simply stopped and
+  the dashboard looked dead. Slow module calls now pause the clock, say what
+  they are doing in the status bar, and start it again when the answer
+  arrives. The same goes for re-annealing the staffing plan and the slots
+  pruning comparison.
+- The end of the day was announced in the status bar, which the next message
+  overwrites; a few clicks later nothing on screen said the clock had stopped.
+  It now also goes to a permanent label, Play is disabled, and the clock shows
+  `+1d` once the day has run past midnight rather than silently wrapping to
+  01:13.
+- A modal dialog that opens behind an inactive window is indistinguishable
+  from a frozen app. The window is raised before each dialog.
+- A large black rectangle for the first seconds after launch: the splitter and
+  the tab panes now carry a background, so nothing is unpainted while the day
+  is being built.
+- Resetting the day left the airfield's selection ring on a flight from the
+  previous day, disagreeing with the Delays panel. Reset clears it.
+
+### 12.5 The airfield
+
+- **Callsign tags** overlapped each other, sat on top of the aircraft they
+  named, and were sliced at the edges of the strip. They are now placed: each
+  goes beside its aircraft in the first of five offsets that is free, is kept
+  inside the view, and is dropped when nothing fits. Parked aircraft are not
+  tagged at all, because their stand is painted on the ground. Selected,
+  hovered and runway traffic are placed first.
+- **Zoom** stopped at 6x, where an airliner is about 55 px long. It goes to
+  14x.
+- **The lights layer** was still 30% visible in full daylight, so the runway
+  edge lights glowed at noon. It is 6%.
+- **Tyre smoke** was keyed to the first tenth of the landing roll, a few
+  hundredths of a second at 60x — the auditor never saw it and reported it as
+  missing. It now hangs over the first third of the roll.
+- **The anti-collision beacon** was a glow larger than the fin, sitting right
+  behind it, so an amber fin and a red beacon smeared into one orange patch.
+  It is a point light ahead of the wing.
+- **No livery colour is green or amber any more** (PK, FZ and G9 moved), so
+  the only green and amber on an aircraft are the fin's on-time and late.
+- The selection chip said `AT GATE   GATE A4`.
+
+### 12.6 Room for the airfield
+
+The default split gave the airfield 212 px of an 864 px window, about a
+quarter, because the tab area demanded the rest. With the panels no longer
+able to squeeze, the airfield gets 368 px, and `Full airfield` (F11) hands it
+the whole window and gives it back.
+
+### 12.7 What was not changed
+
+- The slot games are small (21 nodes for plain minimax). Making them bigger
+  means a harsher storm capacity or a deeper search, which is M7's and the
+  engine's call, not the dashboard's.
+- The day ends when the last scheduled event is consumed rather than at 24:00.
+  That is the engine's stop condition. The dashboard now labels the overrun
+  instead of hiding it.
+- Three silhouettes for narrow-body, wide-body and regional aircraft, scene
+  context (roads, car parks, perimeter) and a flight-information strip were
+  all proposed and are worth doing; they are new work rather than fixes.
+
+### 12.8 Tests
+
+`tests/ui/test_audit_fixes.py` covers every finding above that can be pinned
+down in code: the splitter, the column that must not squeeze, the KPI tile's
+minimum, the undo counter, the axis ceiling, the `BIZ` label, a slot window
+with no game, the caption band, the ragged-level guard, header alignment, the
+em dash, label placement (no overlap, inside the view, never over its
+aircraft), the zoom cap, the smoke window, daylight lights, `+1d`, and that no
+livery colour can be mistaken for a status colour.
+
+Totals after this pass: 956 tests, 139 of them UI. The live driver that
+exercises the real dashboard went from 60 to 69 checks.
