@@ -86,5 +86,7 @@ def test_legend_builds_rich_text_from_theme_colours() -> None:
 def test_clock_formats_minutes() -> None:
     assert theme.clock(0) == "00:00"
     assert theme.clock(14 * 60 + 30) == "14:30"
-    assert theme.clock(25 * 60) == "01:00"
+    assert theme.clock(25 * 60) == "01:00 +1d", "a day that runs on must say so"
+    assert theme.clock(23 * 60 + 59) == "23:59"
+    assert theme.clock(48 * 60) == "00:00 +2d"
     assert theme.clock(-5) == "00:00"

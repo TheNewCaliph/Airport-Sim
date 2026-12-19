@@ -10,7 +10,7 @@ pytest.importorskip("PySide6.QtWidgets")  # skips if Qt or its system libraries 
 
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QAction, QMouseEvent
-from PySide6.QtWidgets import QApplication, QStatusBar
+from PySide6.QtWidgets import QApplication, QLabel, QStatusBar
 
 from aom.ui import theme
 from aom.ui.app import MainWindow
@@ -37,16 +37,47 @@ def mouse(kind: QEvent.Type, point: QPointF) -> QMouseEvent:
     )
 
 
-def test_the_play_button_resets_when_the_day_ends(app: QApplication) -> None:
-    """The engine stops itself at midnight; the button must offer Play again, not Pause."""
+def ended_day(message: str) -> SimpleNamespace:
+    """A stand-in window, so the end-of-day handling can be tested on its own."""
     bar = QStatusBar()
-    window = SimpleNamespace(running=True, play_action=QAction("Pause"), statusBar=lambda: bar)
-    MainWindow._status(window, "End of day.")  # type: ignore[arg-type]
-    assert window.running is False
+    window = SimpleNamespace(
+        running=True,
+        day_over=False,
+        play_action=QAction("Pause"),
+        day_label=QLabel(""),
+        snapshot=SimpleNamespace(clock=1440),
+        statusBar=lambda: bar,
+    )
+    MainWindow._status(window, message)  # type: ignore[arg-type]
+    return window
+
+
+def test_the_play_button_resets_when_the_day_ends(app: QApplication) -> None:
+    """The engine stops itself; Play must stop inviting a press that does nothing."""
+    window = ended_day("End of day.")
+    assert window.running is False and window.day_over is True
     assert window.play_action.text() == "Play"
-    assert bar.currentMessage() == "End of day."
+    assert not window.play_action.isEnabled()
+    assert window.statusBar().currentMessage() == "End of day."
+
+
+def test_the_end_of_the_day_is_said_somewhere_a_later_message_cannot_rub_out(
+    app: QApplication,
+) -> None:
+    """The status bar is overwritten by the next message; the permanent label is not."""
+    window = ended_day("End of day.")
+    assert "Day complete" in window.day_label.text()
+    MainWindow._status(window, "PK301 KHI to LHE: taxi out.")  # type: ignore[arg-type]
+    assert "Day complete" in window.day_label.text()
+    assert window.play_action.isEnabled() is False
+
+
+def test_a_fresh_day_hands_the_play_button_back(app: QApplication) -> None:
+    window = ended_day("End of day.")
     MainWindow._status(window, "Ready. Press Play.")  # type: ignore[arg-type]
-    assert window.play_action.text() == "Play"
+    assert window.day_over is False
+    assert window.play_action.isEnabled()
+    assert window.day_label.text() == ""
 
 
 def test_every_pixel_of_the_weather_strip_is_an_hour_of_the_day(app: QApplication) -> None:
