@@ -80,6 +80,7 @@ class GateModule:
             "resolves": 0,
             "holds": 0,
             "manual_moves": 0,
+            "undos": 0,
             "rejected": 0,
         }
         self._gate_index: dict[str, int] = {}
@@ -461,7 +462,9 @@ class GateModule:
             self.undo_depth += 1
         self.assignment[turn.turn_id] = target
         self.last_moved = [turn.turn_id]
-        self.stats["manual_moves"] += 1
+        # An undo is not another manual move: counting it made the tally climb
+        # when the user took a move back.
+        self.stats["manual_moves" if record else "undos"] += 1
         events = []
         for leg in turn.legs():
             leg.gate_id = target
