@@ -44,6 +44,7 @@ class EngineWorker(QObject):
     snapshot_ready = Signal(object)
     status = Signal(str)
     loaded = Signal(object)  # a summary dict once the day is built
+    call_done = Signal()  # a module call has finished (its snapshot, if any, is already sent)
 
     def __init__(self, seed: int, flights: int) -> None:
         super().__init__()
@@ -155,6 +156,7 @@ class EngineWorker(QObject):
             self.sim._take_commands()
             if self.sim.snapshot is not None:
                 self.refresh()
+        self.call_done.emit()
 
     def refresh(self) -> None:
         """Rebuild and re-send the current minute's snapshot without advancing. O(snapshot)."""
