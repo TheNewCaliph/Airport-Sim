@@ -82,13 +82,14 @@ TYRE = "#15191f"
 SMOKE = "#d7dde4"  # tyre smoke at touchdown
 BLAST = "#9fb0c4"  # jet blast behind the engines on the take-off roll
 # Airline colours for cowls, winglets and the fuselage cheatline. The fin keeps
-# the flight's status colour, so the airline never hides whether it is late.
+# the flight's status colour, so the airline never hides whether it is late:
+# that is why no livery here is green or amber, which belong to status alone.
 AIRLINES = {
-    "PK": "#0e7a3c",
+    "PK": "#0891b2",
     "EK": "#d71920",
     "QR": "#6d0b3b",
-    "FZ": "#f26522",
-    "G9": "#00867d",
+    "FZ": "#db2777",
+    "G9": "#4338ca",
     "9P": "#6b2fb5",
     "PA": "#1d4ed8",
     "ER": "#0ea5e9",
@@ -105,6 +106,9 @@ WEATHER = {"clear": "#c9a227", "rain": "#2f6fb5", "storm": "#5b6b82"}  # the Del
 WASH = {"clear": "#3a3520", "rain": "#16283d", "storm": "#04070b"}  # the airfield's sky
 
 # --- charts and tabs ----------------------------------------------------------
+AXIS = "#7c8795"  # chart axis labels and the baseline
+GRID = "#1d2733"  # chart gridlines
+CHART_PLAN = "#3d6ea8"  # the staffing plan's bars, so the current hour can stand out
 NODE_FILL = "#132235"  # Inspector tree nodes
 TREE_LINE = "#334155"
 LATE_ZONE = "#3a1518"  # Slots: past the end of the storm window
@@ -172,7 +176,9 @@ def apply(app: QApplication) -> None:
         QToolBar QToolButton:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
         QToolBar QToolButton:pressed {{ background: {LINE}; }}
         QStatusBar {{ background: {PANEL}; color: {MUTED}; border-top: 1px solid {LINE}; }}
+        QSplitter {{ background: {BACKGROUND}; }}
         QSplitter::handle {{ background: {LINE}; height: 3px; }}
+        QTabWidget > QWidget {{ background: {BACKGROUND}; }}
         QTabWidget::pane {{ border: 0; border-top: 1px solid {LINE}; background: {BACKGROUND}; }}
         QTabBar::tab {{ background: {BACKGROUND}; color: {MUTED}; padding: 7px 16px;
                         border: 0; border-bottom: 2px solid transparent; }}
@@ -217,9 +223,14 @@ def apply(app: QApplication) -> None:
 
 
 def clock(minute: int) -> str:
-    """``HH:MM`` for a minute of the day. O(1)."""
+    """``HH:MM`` for a minute of the day, with ``+1d`` once it is past midnight. O(1).
+
+    The day can run on past 24:00 while the last flights clear, and an hour
+    that simply wrapped round to 01:13 reads as the start of the same day.
+    """
     minute = max(0, minute)
-    return f"{(minute // 60) % 24:02d}:{minute % 60:02d}"
+    day, rest = divmod(minute, 1440)
+    return f"{rest // 60:02d}:{rest % 60:02d}" + (f" +{day}d" if day else "")
 
 
 def legend(items: list[tuple[str, str]]) -> str:

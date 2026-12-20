@@ -140,7 +140,7 @@ class RebookingTab(QWidget):
                     r["pnr"],
                     r["algorithm"],
                     " > ".join(r["flights"]) or "overnight",
-                    "" if r["arrival"] is None else _when(r["arrival"]),
+                    None if r["arrival"] is None else _when(r["arrival"]),
                     r["lateness"],
                 ]
                 for r in reversed(part.get("recent", ()))

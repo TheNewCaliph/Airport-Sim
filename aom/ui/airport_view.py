@@ -92,7 +92,7 @@ LIFT = 0.9  # how tall one height unit looks, relative to one unit along the gro
 MARGIN = 14.0
 HUD_BAND = 30.0  # space kept above and below the field for the corner pills
 HIT_RADIUS = 18.0
-MIN_ZOOM, MAX_ZOOM = 1.0, 6.0
+MIN_ZOOM, MAX_ZOOM = 1.0, 14.0  # 14x is close enough to read an aircraft as a shape
 ZOOM_STEP = 1.0015  # per wheel unit; a notch is 120 units, so about 1.2x
 FOLLOW_ZOOM = 2.8  # turning follow on pulls in at least this close
 FOLLOW_EASE = 0.22  # how much of the way to the target the camera moves each frame
@@ -121,6 +121,7 @@ GEAR_UP_BY = 0.12  # fraction of the climb over which the gear folds away
 TURN = 12.0  # corner radius of every taxi route
 PUSH_CLEAR = 22.0  # how far a pushback swings the tail along the taxiway
 ROTATE_AT = 0.5  # fraction of the take-off spent rolling before the wheels leave
+SMOKE_FOR = 0.34  # how much of the landing roll still carries tyre smoke
 WIDE_BODY = 1.2  # C-gate aircraft are drawn this much larger
 FRAME_MS = 33  # about 30 frames a second while aircraft are moving
 IDLE_MS = 80  # slower when nothing moves; lights still blink
@@ -783,7 +784,7 @@ class AirportView(QWidget):
         self._road_traffic(painter, t)
         self._aircraft(painter, flights, clock)
         self._daylight(painter, clock, 70)  # ...then lightly on what stands on it
-        painter.setOpacity(0.3 + 0.7 * (1 - day))
+        painter.setOpacity(0.06 + 0.94 * (1 - day) ** 1.4)  # all but out in daylight
         self._cached(painter, lights)
         painter.setOpacity(1.0)
         self._live_lights(painter, flights, t, day)
@@ -1327,15 +1328,21 @@ class AirportView(QWidget):
         p.drawPolygon(cab)
 
     def _glow(
-        self, p: QPainter, centre: QPointF, unit: float, hex_code: str, alpha: int = 255
+        self,
+        p: QPainter,
+        centre: QPointF,
+        unit: float,
+        hex_code: str,
+        alpha: int = 255,
+        spread: float = 3.2,
     ) -> None:
         """One light: a soft halo and a bright core, scaled to the local unit."""
-        halo = QRadialGradient(centre, 3.2 * unit)
+        halo = QRadialGradient(centre, spread * unit)
         halo.setColorAt(0.0, theme.colour(hex_code, int(150 * alpha / 255)))
         halo.setColorAt(1.0, theme.colour(hex_code, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(halo))
-        p.drawEllipse(centre, 3.2 * unit, 3.2 * unit)
+        p.drawEllipse(centre, spread * unit, spread * unit)
         p.setBrush(theme.colour(hex_code, alpha))
         p.drawEllipse(centre, 0.75 * unit, 0.75 * unit)
 
@@ -1528,10 +1535,15 @@ class AirportView(QWidget):
     def _smoke(
         self, p: QPainter, flight: FlightView, x: float, y: float, heading: float, size: float
     ) -> None:
-        """Tyre smoke at the main gear, for the moment of touchdown only."""
-        if flight.phase != "landing" or flight.progress >= 0.12:
+        """Tyre smoke at the main gear, from touchdown until it has blown away.
+
+        The puff hangs over the first third of the landing roll rather than the
+        first instant: at 60x a tenth of a phase goes by in a few hundredths of
+        a second, which nobody can see.
+        """
+        if flight.phase != "landing" or flight.progress >= SMOKE_FOR:
             return
-        puff = flight.progress / 0.12
+        puff = flight.progress / SMOKE_FOR
         unit = self._unit(x, y)
         p.setPen(Qt.PenStyle.NoPen)
         for k, span in enumerate(GEAR_LEGS[1:]):
@@ -1724,9 +1736,9 @@ class AirportView(QWidget):
                     self._glow(p, tip, unit * 1.4, theme.ON_FILL)
             if blink(t, 1.0, 0.12, off):  # anti-collision beacon on the spine
                 spine = self.project(
-                    x - c * 1.5 * size, y - s * 1.5 * size, base + BODY * size + 0.4
-                )
-                self._glow(p, spine, unit, theme.NAV_RED)
+                    x + c * 2.5 * size, y + s * 2.5 * size, base + BODY * size + 0.4
+                )  # ahead of the wing, well clear of the status fin behind it
+                self._glow(p, spine, unit * 0.7, theme.NAV_RED, spread=1.8)
 
     def _beam(
         self,
@@ -1767,17 +1779,29 @@ class AirportView(QWidget):
     # ------------------------------------------------------------ labels and HUD
 
     def _labels(self, p: QPainter, flights: list[FlightView]) -> None:
-        """Callsign tags on everything that moves, the selection ring and its route ahead."""
-        room = self.rect().adjusted(-80, -80, 80, 80)
+        """Callsign tags on everything that moves, the selection ring and its route ahead.
+
+        Tags are placed rather than simply drawn: each one goes beside its
+        aircraft, never on top of it, in the first of four corners that is
+        free, kept inside the view, and dropped altogether when the traffic is
+        too thick for it to fit anywhere. Otherwise busy hours, which are the
+        ones worth showing, turn into a pile of half-overdrawn callsigns.
+        """
+        room = QRectF(self.rect())
+        font = QFont()
+        font.setPointSizeF(7)
+        font.setBold(True)
+        p.setFont(font)
+        wanted: list[tuple[int, QPointF, FlightView]] = []
         for flight in flights:
             spot = self.position(flight)
             if spot is None:
                 continue
             (x, y), _ = spot
             size = WIDE_BODY if (flight.gate_id or "").startswith("C") else 1.0
-            at = self.project(x, y, altitude(flight) + GEAR_H * size + BODY * size)
-            if not room.contains(at.toPoint()):  # zoomed in: no tags for what is off screen
-                continue
+            at = self.project(x, y, altitude(flight) + (GEAR_H + BODY) * size)
+            if not room.adjusted(-40, -40, 40, 40).contains(at):
+                continue  # zoomed in: nothing to say about what is off screen
             chosen = flight.flight_id == self.selected
             if chosen:
                 self._route(p, flight)
@@ -1785,8 +1809,43 @@ class AirportView(QWidget):
                 p.setPen(QPen(theme.colour(theme.INK, 160), 1.0))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(at, 14.0, 14.0)
-            if flight.phase != "at_gate" or chosen:
-                self._tag(p, at, flight)
+            if chosen:
+                rank = 0
+            elif flight.flight_id == self.hovered:
+                rank = 1
+            elif flight.phase in ON_RUNWAY:
+                rank = 2
+            elif flight.phase == "at_gate":
+                continue  # a parked aircraft is named by its stand already
+            else:
+                rank = 3
+            if rank == 3 and self.zoom < 1.6 and len(flights) > 22:
+                continue  # too far out and too busy for every taxiing callsign
+            wanted.append((rank, at, flight))
+        taken: list[QRectF] = []
+        for _rank, at, flight in sorted(wanted, key=lambda item: (item[0], item[2].flight_id)):
+            box = self._place_tag(p, at, flight.flight_id, taken, room)
+            if box is None:
+                continue
+            taken.append(box.adjusted(-2, -2, 2, 2))
+            self._tag(p, at, box, flight)
+
+    @staticmethod
+    def _place_tag(
+        p: QPainter, at: QPointF, text: str, taken: list[QRectF], bounds: QRectF
+    ) -> QRectF | None:
+        """Where this callsign fits beside its aircraft, or None if nowhere does. O(taken)."""
+        width = 10.0 + p.fontMetrics().horizontalAdvance(text)
+        for dx, dy in ((12, -26), (-12 - width, -26), (12, 12), (-12 - width, 12), (12, -44)):
+            box = QRectF(at.x() + dx, at.y() + dy, width, 15)
+            if box.left() < bounds.left() + 2 or box.right() > bounds.right() - 2:
+                continue
+            if box.top() < bounds.top() + 2 or box.bottom() > bounds.bottom() - 2:
+                continue
+            if any(box.intersects(other) for other in taken):
+                continue
+            return box
+        return None
 
     def _route(self, p: QPainter, flight: FlightView) -> None:
         """A dotted preview of where the selected aircraft goes next."""
@@ -1807,22 +1866,19 @@ class AirportView(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPolyline(QPolygonF(points))
 
-    def _tag(self, p: QPainter, at: QPointF, flight: FlightView) -> None:
-        """A dark-glass callsign tag on a leader line."""
+    def _tag(self, p: QPainter, at: QPointF, box: QRectF, flight: FlightView) -> None:
+        """A dark-glass callsign tag in its placed box, on a leader line to the aircraft."""
         chosen = flight.flight_id == self.selected
-        font = QFont()
-        font.setPointSizeF(7)
-        font.setBold(True)
-        p.setFont(font)
-        text = flight.flight_id
-        width = 10 + p.fontMetrics().horizontalAdvance(text)
-        box = QRectF(at.x() + 12, at.y() - 26, width, 15)
+        corner = QPointF(
+            box.left() if box.center().x() > at.x() else box.right(),
+            box.bottom() if box.center().y() < at.y() else box.top(),
+        )
         p.setPen(QPen(theme.colour(theme.ACCENT if chosen else theme.LINE), 0.9))
-        p.drawLine(QPointF(at.x() + 3, at.y() - 4), QPointF(box.left(), box.bottom()))
-        p.setBrush(theme.colour(theme.GLASS, 220))
+        p.drawLine(at, corner)
+        p.setBrush(theme.colour(theme.GLASS, 225))
         p.drawRoundedRect(box, 3, 3)
         p.setPen(theme.colour(theme.ACCENT if chosen else theme.INK))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, flight.flight_id)
         if chosen:
             p.setPen(QPen(theme.colour(theme.ACCENT), 1.6))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1917,12 +1973,12 @@ class AirportView(QWidget):
             hint = "CLICK AN AIRCRAFT   drag to pan   scroll to zoom"
             self._pill(p, QPointF(10, h - 28), hint, theme.MUTED)
         else:
-            gate = f"   GATE {chosen.gate_id}" if chosen.gate_id else ""
+            phase = PHASE_NAMES.get(chosen.phase or "", "")
+            stand = f"   {chosen.gate_id}" if chosen.gate_id else ""
+            if phase == "AT GATE" and chosen.gate_id:
+                phase, stand = "AT GATE", f" {chosen.gate_id}"
             tail = "   FOLLOWING" if self.follow else "   F TO FOLLOW"
-            text = (
-                f"SELECTED   {chosen.flight_id}   "
-                f"{PHASE_NAMES.get(chosen.phase or '', '')}{gate}{tail}"
-            )
+            text = f"SELECTED   {chosen.flight_id}   {phase or 'MOVING'}{stand}{tail}"
             self._pill(p, QPointF(10, h - 28), text, theme.ACCENT)
         light = daylight(self.snapshot.clock)
         period = "DAY" if light >= 1 else "NIGHT" if light <= 0 else "TWILIGHT"
