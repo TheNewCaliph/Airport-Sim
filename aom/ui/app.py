@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.worker.snapshot_ready.connect(self._snapshot)
         self.worker.status.connect(self._status)
         self.worker.loaded.connect(self._loaded)
+        self.worker.call_done.connect(self._call_done)
         self.play_requested.connect(self.worker.play)
         self.pause_requested.connect(self.worker.pause)
         self.speed_requested.connect(self.worker.set_speed)
@@ -375,14 +376,22 @@ class MainWindow(QMainWindow):
             self.play_action.setEnabled(True)
             self.day_label.setText("")
 
-    def _snapshot(self, snapshot: Snapshot) -> None:
-        self.snapshot = snapshot
-        if self.resume_after_call:  # a slow call has answered: start the clock again
+    def _call_done(self) -> None:
+        """A slow call has answered: start the clock again if it was running. O(1).
+
+        This waits for the worker to say the call is finished rather than for the
+        next snapshot, because a minute sent before the pause can still be queued
+        and would restart the clock before the call had even begun.
+        """
+        if self.resume_after_call:
             self.resume_after_call = False
             if not self.day_over:
                 self.running = True
                 self.play_action.setText("Pause")
                 self.play_requested.emit()
+
+    def _snapshot(self, snapshot: Snapshot) -> None:
+        self.snapshot = snapshot
         self.clock.setText(f" {theme.clock(snapshot.clock)} ")
         self.view.show_snapshot(snapshot)
         if not self._render_timer.isActive():

@@ -108,3 +108,20 @@ def test_dragging_below_the_last_gate_moves_nothing(app: QApplication) -> None:
     app.sendEvent(chart, mouse(QEvent.Type.MouseButtonPress, start))
     app.sendEvent(chart, mouse(QEvent.Type.MouseButtonRelease, QPointF(100.0, 2 * ROW + 6)))
     assert moves == [("PK1", "A2")]
+
+
+def test_a_slow_call_restarts_the_clock_only_once_it_has_answered(app: QApplication) -> None:
+    """A minute queued before the pause must not restart the clock ahead of the call."""
+    played: list[bool] = []
+    window = SimpleNamespace(
+        snapshot=None,
+        resume_after_call=True,
+        day_over=False,
+        running=False,
+        play_action=QAction("Play"),
+        play_requested=SimpleNamespace(emit=lambda: played.append(True)),
+    )
+    MainWindow._call_done(window)  # type: ignore[arg-type]
+    assert window.running is True and played == [True]
+    assert window.play_action.text() == "Pause"
+    assert window.resume_after_call is False
