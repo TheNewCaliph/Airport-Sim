@@ -41,16 +41,16 @@ SKY = {  # top and horizon of the sky, by day and by night
 }
 NIGHT = "#02050b"  # the overlay that turns day into night
 DUSK = "#ff8f4d"  # warm light at sunrise and sunset
-GRASS = "#24392b"
-GRASS_DARK = "#1b2e22"  # patches and mowing stripes
-GRASS_LIGHT = "#2c4433"
-TREE = "#17301f"
-TREE_LIT = "#245035"
-TARMAC = "#3b434e"  # taxiway asphalt
-APRON = "#4a525d"  # apron concrete
-APRON_JOINT = "#414953"  # joints between concrete slabs
-RUNWAY = "#2c333c"
-SHOULDER = "#39414b"  # runway shoulders
+GRASS = "#35523a"
+GRASS_DARK = "#294430"  # patches and mowing stripes
+GRASS_LIGHT = "#426146"
+TREE = "#1d3a26"
+TREE_LIT = "#35643f"
+TARMAC = "#464d57"  # taxiway asphalt
+APRON = "#626a74"  # apron concrete
+APRON_JOINT = "#525a64"  # joints between concrete slabs
+RUNWAY = "#343a42"
+SHOULDER = "#4a515b"  # runway shoulders
 RUBBER = "#121518"  # tyre marks in the touchdown zones
 MARKING = "#e9edf1"  # runway paint
 TAXI_LINE = "#e3b23c"  # taxiway centrelines, lead-in lines, hold-short bars
@@ -68,6 +68,7 @@ BRIDGE = "#8a939e"  # jet bridges
 BRIDGE_SHADE = "#5f6872"
 FUSELAGE = "#eef2f6"  # lit side of an aircraft
 FUSELAGE_SHADE = "#8a96a6"  # shaded side of an aircraft
+WING = "#c3cbd4"  # wing and tailplane skin, a shade greyer than the body
 COCKPIT = "#0f1a26"
 ENGINE = "#aeb8c4"
 INTAKE = "#1a1f26"
@@ -81,9 +82,9 @@ GEAR = "#3a424d"  # landing-gear legs
 TYRE = "#15191f"
 SMOKE = "#d7dde4"  # tyre smoke at touchdown
 BLAST = "#9fb0c4"  # jet blast behind the engines on the take-off roll
-# Airline colours for cowls, winglets and the fuselage cheatline. The fin keeps
-# the flight's status colour, so the airline never hides whether it is late:
-# that is why no livery here is green or amber, which belong to status alone.
+# Airline colours for the tail, cowls and winglets. Whether a flight is late is
+# the dot on its callsign tag, or behind its tail when it has none, so no livery
+# here is green or amber: those belong to status alone.
 AIRLINES = {
     "PK": "#0891b2",
     "EK": "#d71920",

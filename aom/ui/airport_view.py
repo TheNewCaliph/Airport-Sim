@@ -3,8 +3,9 @@
 Runway along the front, a parallel taxiway, three terminals with jet bridges, a
 control tower and a row of remote stands. Every aircraft on the field is drawn
 at the point its phase (approach, landing, taxi in, at gate, pushback, taxi out,
-holding, take-off) and progress put it, so where an aircraft is stays a pure
-function of the snapshot. Landings and take-offs both use the runway westbound.
+holding, take-off) and progress put it. Landings and take-offs both use the
+runway westbound; arrivals taxi in on one taxiway and departures out on the other.
+``aom.ui.traffic`` times every movement so that no two aircraft ever overlap.
 
 How it is drawn
 ---------------
@@ -20,8 +21,8 @@ Routes are polylines with rounded corners, so aircraft turn instead of
 snapping round. A pushback swings the tail so the nose ends up facing along
 the taxiway; take-off rolls and accelerates before it rotates and climbs; a
 landing decelerates to the exit. The engine sends one snapshot per simulated
-minute; between two consecutive minutes each aircraft is moved smoothly from
-where it was to where it is, at about 30 frames a second.
+minute; in between, the picture runs through that minute smoothly, at about 30
+frames a second.
 
 Light and weather
 -----------------
@@ -39,19 +40,22 @@ import math
 import random
 import time
 import zlib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
     QHideEvent,
+    QImage,
     QLinearGradient,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
     QPolygonF,
@@ -63,25 +67,28 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from aom.engine.snapshot import FlightView, Snapshot
-from aom.ui import theme
+from aom.ui import airliner, theme
+from aom.ui.traffic import GroundControl
 
 Point = tuple[float, float]
 
 # ----------------------------------------------------------------- the plan
 WIDTH, HEIGHT = 1000.0, 300.0
-TAXIWAY_Y = 168.0
+APRON_LANE_Y = 140.0  # where a pushback leaves the aircraft, behind the stands
+TAXIWAY_Y = 167.0  # taxiway A, outbound only
+INBOUND_Y = 194.0  # taxiway B, inbound only, so nobody ever meets head-on
 RUNWAY_Y = 250.0
 RUNWAY_HALF = 12.0
 RUNWAY_WEST, RUNWAY_EAST = 30.0, 980.0
 EXIT_X = 430.0  # where landings leave the runway
 HOLD_X = 955.0  # where departures wait and enter the runway
-HOLD_Y = RUNWAY_Y - 16.0
+HOLD_Y = RUNWAY_Y - 30.0  # nose behind the hold-short bars
 TERMINALS = {"A": (60.0, 310.0), "B": (335.0, 600.0), "C": (625.0, 800.0)}
 TERMINAL_FRONT, TERMINAL_BACK = 78.0, 20.0
 REMOTE = (815.0, 985.0)
 LABELS = {"A": "Terminal A  domestic", "B": "Terminal B  international", "C": "C  wide-body"}
 STAND_Y = 112.0
-REMOTE_Y = 130.0
+REMOTE_Y = 112.0
 TOWER_AT = (322.5, 48.0)
 SERVICE_ROAD = (86.0, 92.0)  # two lanes between the terminals and the stands
 
@@ -96,6 +103,8 @@ MIN_ZOOM, MAX_ZOOM = 1.0, 14.0  # 14x is close enough to read an aircraft as a s
 ZOOM_STEP = 1.0015  # per wheel unit; a notch is 120 units, so about 1.2x
 FOLLOW_ZOOM = 2.8  # turning follow on pulls in at least this close
 FOLLOW_EASE = 0.22  # how much of the way to the target the camera moves each frame
+SPRITE_UNIT = 6.0  # pixels per unit above which an aircraft is drawn afresh every frame
+SPRITES_KEPT = 700
 DRAG_SLOP = 4.0  # a press that moves less than this is a click, not a pan
 REBUILD_MS = 0.18  # the cached layers are redrawn for a new camera at most this often
 CACHE_EDGE = 110.0  # they are painted this much wider than the widget, so a moving
@@ -119,12 +128,16 @@ GEAR_UP_BY = 0.12  # fraction of the climb over which the gear folds away
 
 # ------------------------------------------------------------------- motion
 TURN = 12.0  # corner radius of every taxi route
+MERGE = 52.0  # how far along the apron lane a departure takes to join taxiway A
 PUSH_CLEAR = 22.0  # how far a pushback swings the tail along the taxiway
 ROTATE_AT = 0.5  # fraction of the take-off spent rolling before the wheels leave
 SMOKE_FOR = 0.34  # how much of the landing roll still carries tyre smoke
 WIDE_BODY = 1.2  # C-gate aircraft are drawn this much larger
 FRAME_MS = 33  # about 30 frames a second while aircraft are moving
 IDLE_MS = 80  # slower when nothing moves; lights still blink
+FINAL_ALTITUDE = 0.6  # an approach is level until this share of its path is left
+FINAL_RUSH = 2.6  # how much slower a far-off approach looks than one at the threshold
+MISSED_MINUTES = 5  # a snapshot this much later still glides; beyond it the picture jumps
 LONGEST_STEP = 1.1  # seconds; a minute is never animated for longer than this
 
 PHASE_NAMES = {
@@ -217,12 +230,29 @@ def smoothstep(t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
+def cruise(t: float, ease: float = 0.1) -> float:
+    """Distance covered at a steady speed, with a gentle start and stop. O(1)."""
+    t = max(0.0, min(1.0, t))
+    top = 1.0 / (1.0 - ease)
+    if t < ease:
+        return top * t * t / (2 * ease)
+    if t > 1.0 - ease:
+        return 1.0 - top * (1.0 - t) ** 2 / (2 * ease)
+    return top * (t - ease / 2)
+
+
+def approach_left(progress: float) -> float:
+    """The share of the approach still to fly: slow far out, fast over the fence. O(1)."""
+    left = 1.0 - max(0.0, min(1.0, progress))
+    return (1.0 - math.exp(-FINAL_RUSH * left)) / (1.0 - math.exp(-FINAL_RUSH))
+
+
 def altitude(flight: FlightView) -> float:
     """Height above the runway: a steady glide down, a climb after rotation. O(1)."""
     if flight.phase == "approach":
-        return MAX_ALTITUDE * (1.0 - flight.progress)
+        return MAX_ALTITUDE * min(1.0, approach_left(flight.progress) / FINAL_ALTITUDE)
     if flight.phase == "take_off" and flight.progress > ROTATE_AT:
-        return float(MAX_ALTITUDE * ((flight.progress - ROTATE_AT) / (1.0 - ROTATE_AT)) ** 1.5)
+        return float(MAX_ALTITUDE * ((flight.progress - ROTATE_AT) / (1.0 - ROTATE_AT)) ** 1.25)
     return 0.0
 
 
@@ -235,7 +265,7 @@ def attitude(flight: FlightView) -> tuple[float, float]:
     """
     p = flight.progress
     if flight.phase == "approach":
-        flare = smoothstep((p - 0.82) / 0.18) if p > 0.82 else 0.0
+        flare = smoothstep((p - 0.94) / 0.06) if p > 0.94 else 0.0
         return GLIDE + (FLARE - GLIDE) * flare, 1.0
     if flight.phase == "landing":
         return FLARE * (1.0 - smoothstep(p / 0.16)), 1.0
@@ -370,7 +400,10 @@ class AirportView(QWidget):
         self.selected: str | None = None
         self.hovered: str | None = None
         self.now: Callable[[], float] = time.monotonic  # real time; tests may replace it
-        self._previous: dict[str, FlightView] = {}
+        self.control = GroundControl(self.position, self._route_length, self._size)
+        self._from = 0.0  # the simulated minute on screen when the last snapshot came
+        self._sprites: dict[tuple[object, ...], tuple[QPixmap, float]] = {}
+        self._frame: tuple[float, int, list[FlightView]] | None = None  # this frame's aircraft
         self._received = 0.0
         self._step = LONGEST_STEP
         self._hits: list[tuple[QPointF, str]] = []
@@ -413,24 +446,33 @@ class AirportView(QWidget):
             for k, gate in enumerate(members, start=1):
                 self.stands[gate] = (lo + step * k, y)
         self._ground_key = None
+        self.control.clear()  # every route has moved
         self.update()
 
     def show_snapshot(self, snapshot: Snapshot) -> None:
         """Take a new minute. O(flights).
 
-        When it directly follows the minute on screen, aircraft glide from
-        their old places to the new ones over the time the minute took to
-        arrive (at most ``LONGEST_STEP`` seconds); otherwise they jump.
+        When it follows on from the minute on screen, aircraft glide to their
+        new places over the time the minute took to arrive (at most
+        ``LONGEST_STEP`` seconds), even if a few minutes were skipped;
+        otherwise the picture jumps and traffic is cleared from scratch.
         """
         now = self.now()
         previous = self.snapshot
-        if previous is not None and snapshot.clock == previous.clock + 1:
-            self._previous = {f.flight_id: f for f in previous.flights}
+        if previous is not None and 0 < snapshot.clock - previous.clock <= MISSED_MINUTES:
+            self._from = self.minute()
             self._step = max(0.03, min(LONGEST_STEP, now - self._received))
-        else:
-            self._previous = {}
+        elif previous is None or snapshot.clock != previous.clock:
+            self._from = float(snapshot.clock)
+            self.control.clear()
+        slots = snapshot.modules.get("slots")
+        holds = slots.get("holds") if isinstance(slots, Mapping) else None
+        self.control.update(
+            snapshot.flights, snapshot.clock, holds if isinstance(holds, Mapping) else None
+        )
         self._received = now
         self.snapshot = snapshot
+        self._frame = None
         self.update()
 
     # ---------------------------------------------------------------- geometry
@@ -443,27 +485,41 @@ class AirportView(QWidget):
     @staticmethod
     def push_end(gx: float) -> float:
         """Where on the taxiway a pushback from a stand at ``gx`` stops. O(1)."""
-        return min(gx - PUSH_CLEAR, HOLD_X - TURN - 6)
+        return min(gx - PUSH_CLEAR, HOLD_X - MERGE - TURN)
+
+    @staticmethod
+    def _size(flight: FlightView) -> float:
+        """How large this aircraft is drawn: wide-bodies use the C gates. O(1)."""
+        return WIDE_BODY if (flight.gate_id or "").startswith("C") else 1.0
+
+    def _route_length(self, flight: FlightView) -> float:
+        """How long this phase's route is on the plan. O(route)."""
+        path = self.route(flight) or ()
+        return sum(math.dist(a, b) for a, b in zip(path, path[1:], strict=False))
 
     def route(self, flight: FlightView) -> tuple[Point, ...] | None:
         """The path this phase follows on the plan, or None if the aircraft stands still. O(1)."""
         gx, gy = self.stand(flight)
         phase = flight.phase
         if phase == "approach":  # a base leg, then a banked turn onto final
-            return rounded(((1090.0, RUNWAY_Y - 70.0), (1000.0, RUNWAY_Y), (940.0, RUNWAY_Y)), 34.0)
+            return rounded(((1660.0, 90.0), (1440.0, RUNWAY_Y), (940.0, RUNWAY_Y)), 110.0)
         if phase == "landing":
             return ((940.0, RUNWAY_Y), (EXIT_X + 2 * TURN, RUNWAY_Y))
         if phase == "taxi_in":
             return rounded(
-                ((EXIT_X + 2 * TURN, RUNWAY_Y), (EXIT_X, RUNWAY_Y), (EXIT_X, TAXIWAY_Y),
-                 (gx, TAXIWAY_Y), (gx, gy))
+                ((EXIT_X + 2 * TURN, RUNWAY_Y), (EXIT_X, RUNWAY_Y), (EXIT_X, INBOUND_Y),
+                 (gx, INBOUND_Y), (gx, gy))
             )  # fmt: skip
         if phase == "pushback":
-            return rounded(((gx, gy), (gx, TAXIWAY_Y), (self.push_end(gx), TAXIWAY_Y)))
+            return rounded(((gx, gy), (gx, APRON_LANE_Y), (self.push_end(gx), APRON_LANE_Y)))
         if phase == "taxi_out":
-            return rounded(((self.push_end(gx), TAXIWAY_Y), (HOLD_X, TAXIWAY_Y), (HOLD_X, HOLD_Y)))
+            start = self.push_end(gx)
+            return rounded(
+                ((start, APRON_LANE_Y), (start + MERGE / 2, APRON_LANE_Y),
+                 (start + MERGE, TAXIWAY_Y), (HOLD_X, TAXIWAY_Y), (HOLD_X, HOLD_Y))
+            )  # fmt: skip
         if phase == "take_off":
-            return rounded(((HOLD_X, HOLD_Y), (HOLD_X, RUNWAY_Y), (-60.0, RUNWAY_Y)))
+            return rounded(((HOLD_X, HOLD_Y), (HOLD_X, RUNWAY_Y), (-700.0, RUNWAY_Y)))
         return None
 
     def position(self, flight: FlightView) -> tuple[Point, float] | None:
@@ -480,14 +536,16 @@ class AirportView(QWidget):
         path = self.route(flight)
         if path is None:
             return None
+        if phase == "approach":
+            return along(path, 1.0 - approach_left(p))
         if phase == "landing":
-            return along(path, 1 - (1 - p) ** 2)  # braking
+            return along(path, 1 - (1 - p) ** 1.5)  # braking
         if phase == "take_off":
-            return along(path, 0.55 * p * p)  # accelerating; the climb-out runs off the field
+            return along(path, p * p)  # accelerating; the climb-out runs off the field
         if phase == "pushback":
             point, travel = along(path, smoothstep(p))
             return point, travel + math.pi  # pushed tail first
-        return along(path, p)
+        return along(path, cruise(p))
 
     def _fit(self) -> None:
         """Choose the projection that fits the whole field in the widget. O(1).
@@ -597,12 +655,9 @@ class AirportView(QWidget):
         """Where the followed aircraft is in the fitted view, before the camera. O(flights)."""
         if not self.follow or self.selected is None or self.snapshot is None:
             return None
-        found = next(
-            (f for f in self.snapshot.flights if f.flight_id == self.selected and f.phase), None
-        )
-        if found is None:
+        flight = next((f for f in self.on_field() if f.flight_id == self.selected), None)
+        if flight is None:
             return None
-        flight = self.blend(self._previous.get(self.selected), found, self.frame_fraction())
         spot = self.position(flight)
         if spot is None:
             return None
@@ -646,8 +701,8 @@ class AirportView(QWidget):
     def _roam() -> list[tuple[float, float, float]]:
         """How far the camera may wander: the field, plus the approach and the climb-out. O(1)."""
         return AirportView._content() + [
-            (1090.0, RUNWAY_Y - 70.0, MAX_ALTITUDE),
-            (1090.0, RUNWAY_Y - 70.0, 0.0),
+            (1160.0, RUNWAY_Y, MAX_ALTITUDE * 0.6),
+            (1160.0, RUNWAY_Y, 0.0),
             (-60.0, RUNWAY_Y, MAX_ALTITUDE),
             (-60.0, RUNWAY_Y, 0.0),
         ]
@@ -684,29 +739,15 @@ class AirportView(QWidget):
 
     def frame_fraction(self) -> float:
         """How far through the current minute's animation this frame is, 0..1. O(1)."""
-        if not self._previous:
+        if self.snapshot is None or self._from >= self.snapshot.clock:
             return 1.0
         return max(0.0, min(1.0, (self.now() - self._received) / self._step))
 
-    @staticmethod
-    def blend(previous: FlightView | None, current: FlightView, f: float) -> FlightView:
-        """The flight as it is a fraction ``f`` of the way from its last minute to this one. O(1).
-
-        Within a phase the progress is interpolated, so the aircraft follows its
-        route. Across a phase change it first finishes the old phase, then
-        starts the new one.
-        """
-        if previous is None or f >= 1.0:
-            return current
-        if previous.phase == current.phase:
-            progress = previous.progress + (current.progress - previous.progress) * f
-            return replace(current, progress=progress)
-        if (previous.phase, current.phase) in NEXT_PHASE:
-            if f < 0.5:
-                progress = previous.progress + (1.0 - previous.progress) * f * 2
-                return replace(current, phase=previous.phase, progress=progress)
-            return replace(current, progress=current.progress * (f - 0.5) * 2)
-        return current
+    def minute(self) -> float:
+        """The simulated time on screen right now, between two snapshots. O(1)."""
+        if self.snapshot is None:
+            return 0.0
+        return self._from + (self.snapshot.clock - self._from) * self.frame_fraction()
 
     def _occupants(self, flights: Sequence[FlightView], clock: int) -> set[str]:
         """The one parked flight to draw on each stand. O(flights).
@@ -714,15 +755,17 @@ class AirportView(QWidget):
         The engine reports every leg waiting for its stand as at the gate, so
         several can share one. The stand shows the departure boarding within
         the hour, else the aircraft that arrived last, else the next departure;
-        and nobody while an aircraft is pushing back from it or pulling in.
+        and nobody while an aircraft is pushing back from it or pulling in. A
+        departure cleared but waiting for its gap comes before all of them.
         """
+        waiting = {f.flight_id for f in flights if self.control.held(f.flight_id, self.minute())}
         busy = {
             f.gate_id
             for f in flights
             if f.gate_id
             and (
                 (f.phase == "pushback" and f.progress < 0.6)
-                or (f.phase == "taxi_in" and f.progress > 0.8)
+                or (f.phase == "taxi_in" and f.progress > 0.7)
             )
         }
         by_gate: dict[str, list[FlightView]] = {}
@@ -733,9 +776,12 @@ class AirportView(QWidget):
         for gate, parked in by_gate.items():
             if gate in busy:
                 continue
+            held = [f for f in parked if f.flight_id in waiting]
             boarding = [f for f in parked if not f.arrival and 0 <= f.estimated - clock <= 60]
             arrived = [f for f in parked if f.arrival]
-            if boarding:
+            if held:
+                pick = min(held, key=lambda f: (f.estimated, f.flight_id))
+            elif boarding:
                 pick = min(boarding, key=lambda f: (f.estimated, f.flight_id))
             elif arrived:
                 pick = max(arrived, key=lambda f: (f.estimated, f.flight_id))
@@ -748,21 +794,13 @@ class AirportView(QWidget):
         """Every aircraft to draw this frame, moved to where it is right now. O(flights)."""
         if self.snapshot is None:
             return []
-        flights = self.snapshot.flights
+        minute = self.minute()
+        if self._frame is not None and self._frame[:2] == (minute, id(self.snapshot)):
+            return self._frame[2]
+        flights = self.control.shown(self.snapshot.flights, minute)
         parked = self._occupants(flights, self.snapshot.clock)
-        f = self.frame_fraction()
-        shown: list[FlightView] = []
-        for flight in flights:
-            if flight.phase is None or (
-                flight.phase == "at_gate" and flight.flight_id not in parked
-            ):
-                continue
-            shown.append(self.blend(self._previous.get(flight.flight_id), flight, f))
-        if f < 1.0:  # a take-off that ended this minute climbs away rather than vanishing
-            here = {flight.flight_id for flight in flights if flight.phase is not None}
-            for old in self._previous.values():
-                if old.phase == "take_off" and old.flight_id not in here:
-                    shown.append(replace(old, progress=old.progress + (1 - old.progress) * f))
+        shown = [f for f in flights if f.phase != "at_gate" or f.flight_id in parked]
+        self._frame = (minute, id(self.snapshot), shown)
         return shown
 
     # ----------------------------------------------------------------- painting
@@ -776,17 +814,18 @@ class AirportView(QWidget):
         t = self.now()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self._sky(painter, clock)
         ground, lights = self._ground()
         self._cached(painter, ground)
         self._daylight(painter, clock, 120)  # night falls on the ground first...
+        painter.setOpacity(0.06 + 0.94 * (1 - day) ** 1.4)  # all but out in daylight
+        self._cached(painter, lights)
+        painter.setOpacity(1.0)
         flights = self.on_field()
         self._road_traffic(painter, t)
         self._aircraft(painter, flights, clock)
         self._daylight(painter, clock, 70)  # ...then lightly on what stands on it
-        painter.setOpacity(0.06 + 0.94 * (1 - day) ** 1.4)  # all but out in daylight
-        self._cached(painter, lights)
-        painter.setOpacity(1.0)
         self._live_lights(painter, flights, t, day)
         self._weather(painter, t)
         self._labels(painter, flights)
@@ -950,21 +989,34 @@ class AirportView(QWidget):
 
     def _paint_grass(self, p: QPainter) -> None:
         """Grass to the horizon, with mowing stripes and darker patches."""
-        x: float
         p.save()
         p.setTransform(self._tf)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.colour(theme.GRASS))
         p.drawRect(QRectF(-900, -160, WIDTH + 1800, HEIGHT + 560))
         p.setBrush(theme.colour(theme.GRASS_LIGHT, 70))
-        for x in range(-900, int(WIDTH) + 900, 36):
-            p.drawRect(QRectF(x, -160, 18, HEIGHT + 560))
+        for stripe in range(-900, int(WIDTH) + 900, 36):
+            p.drawRect(QRectF(stripe, -160, 18, HEIGHT + 560))
         rng = random.Random(25)
-        for _ in range(140):
-            x, y = rng.uniform(-200, WIDTH + 200), rng.uniform(-120, HEIGHT + 120)
-            p.setBrush(theme.colour(theme.GRASS_DARK, rng.randint(40, 110)))
-            p.drawEllipse(QPointF(x, y), rng.uniform(8, 30), rng.uniform(4, 14))
+        for _ in range(110):  # broad, soft changes of tone, never an edge
+            x, y = rng.uniform(-300, WIDTH + 300), rng.uniform(-140, HEIGHT + 200)
+            span = rng.uniform(30, 90)
+            tone = theme.GRASS_DARK if rng.random() < 0.6 else theme.GRASS_LIGHT
+            patch = QRadialGradient(QPointF(x, y), span)
+            patch.setColorAt(0.0, theme.colour(tone, rng.randint(40, 95)))
+            patch.setColorAt(1.0, theme.colour(tone, 0))
+            p.setBrush(QBrush(patch))
+            p.drawEllipse(QPointF(x, y), span, span)
+        self._grain(p, QRectF(-900, -160, WIDTH + 1800, HEIGHT + 560), 0.5, 0.42)
         p.restore()
+
+    def _grain(self, p: QPainter, area: QRectF, scale: float, strength: float) -> None:
+        """Fine texture over a painted surface: ``scale`` plan units to a texel. O(area)."""
+        brush = QBrush(_noise())
+        brush.setTransform(QTransform.fromScale(scale, scale))
+        p.setOpacity(strength)
+        p.fillRect(area, brush)
+        p.setOpacity(1.0)
 
     def _paint_paving(self, p: QPainter) -> None:
         """The apron in concrete with slab joints, and the taxiways in asphalt."""
@@ -972,12 +1024,19 @@ class AirportView(QWidget):
         p.setTransform(self._tf)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.colour(theme.APRON))
-        p.drawRoundedRect(QRectF(50, 80, 935, 78), 4, 4)
+        p.drawRoundedRect(QRectF(50, 80, 935, 76), 4, 4)
+        rng = random.Random(12)
+        p.setPen(Qt.PenStyle.NoPen)
+        for column in range(66):  # slabs poured on different days weather differently
+            for line in range(5):
+                tone = theme.APRON_JOINT if rng.random() < 0.5 else theme.ROOF_EDGE
+                p.setBrush(theme.colour(tone, rng.randint(0, 34)))
+                p.drawRect(QRectF(56 + column * 14, 86 + line * 14, 14, 14))
         p.setPen(QPen(theme.colour(theme.APRON_JOINT), 0.4))
-        for x in range(56, 985, 14):
-            p.drawLine(QPointF(x, 80), QPointF(x, 158))
-        for y in range(92, 158, 14):
-            p.drawLine(QPointF(50, y), QPointF(985, y))
+        for joint in range(56, 985, 14):
+            p.drawLine(QPointF(joint, 80), QPointF(joint, 156))
+        for joint in range(86, 156, 14):
+            p.drawLine(QPointF(50, joint), QPointF(985, joint))
         asphalt = QPen(theme.colour(theme.TARMAC), 17.0)
         asphalt.setCapStyle(Qt.PenCapStyle.RoundCap)
         asphalt.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -985,26 +1044,40 @@ class AirportView(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         for path in self._taxi_paths():
             p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in path]))
+        p.setPen(Qt.PenStyle.NoPen)  # the two parallel taxiways are one sheet of asphalt
+        p.setBrush(theme.colour(theme.TARMAC))
+        p.drawRoundedRect(QRectF(44, 155, 948, INBOUND_Y + 9 - 155), 8, 8)
+        for gate, (x, y) in self.stands.items():  # oil and rubber where aircraft always stop
+            size = WIDE_BODY if gate.startswith("C") else 1.0
+            for ahead, across, span in ((8.6, 0, 2.2), (-3, -3.4, 3.4), (-3, 3.4, 3.4)):
+                spot = QRadialGradient(QPointF(x + across * size, y - ahead * size), span)
+                spot.setColorAt(0.0, theme.colour(theme.RUBBER, 95))
+                spot.setColorAt(1.0, theme.colour(theme.RUBBER, 0))
+                p.setBrush(QBrush(spot))
+                p.drawEllipse(QPointF(x + across * size, y - ahead * size), span, span)
+        self._grain(p, QRectF(44, 80, 948, INBOUND_Y + 9 - 80), 0.28, 0.6)
         p.restore()
 
     @staticmethod
     def _taxi_paths() -> list[tuple[Point, ...]]:
-        """The taxiway centrelines: the parallel taxiway, its two runway links and their fillets."""
-        main = ((52.0, TAXIWAY_Y), (983.0, TAXIWAY_Y))
-        paths: list[tuple[Point, ...]] = [main]
+        """The taxiway centrelines: outbound, inbound, the runway links and their fillets."""
+        paths: list[tuple[Point, ...]] = [
+            ((52.0, TAXIWAY_Y), (983.0, TAXIWAY_Y)),
+            ((52.0, INBOUND_Y), (983.0, INBOUND_Y)),
+        ]
         for side in (-1.0, 1.0):
             paths.append(
                 rounded(
-                    ((EXIT_X + 2 * TURN, RUNWAY_Y), (EXIT_X, RUNWAY_Y), (EXIT_X, TAXIWAY_Y),
-                     (EXIT_X + side * 2 * TURN, TAXIWAY_Y))
+                    ((EXIT_X + 2 * TURN, RUNWAY_Y), (EXIT_X, RUNWAY_Y), (EXIT_X, INBOUND_Y),
+                     (EXIT_X + side * 2 * TURN, INBOUND_Y))
                 )
             )  # fmt: skip
-            paths.append(
-                rounded(
-                    ((HOLD_X + side * 2 * TURN, TAXIWAY_Y), (HOLD_X, TAXIWAY_Y),
-                     (HOLD_X, RUNWAY_Y), (HOLD_X - 2 * TURN, RUNWAY_Y))
-                )
-            )  # fmt: skip
+        paths.append(
+            rounded(
+                ((HOLD_X - 2 * TURN, TAXIWAY_Y), (HOLD_X, TAXIWAY_Y),
+                 (HOLD_X, RUNWAY_Y), (HOLD_X - 2 * TURN, RUNWAY_Y))
+            )
+        )  # fmt: skip
         return paths
 
     def _paint_runway(self, p: QPainter) -> None:
@@ -1017,14 +1090,15 @@ class AirportView(QWidget):
         p.drawRect(QRectF(w0 - 14, y - half - 3, w1 - w0 + 28, 2 * half + 6))
         p.setBrush(theme.colour(theme.RUNWAY))
         p.drawRect(QRectF(w0, y - half, w1 - w0, 2 * half))
-        for end, toward in ((w1, -1.0), (w0, 1.0)):  # tyre marks where wheels touch down
-            for k in range(5):
-                x = end + toward * (40 + k * 22)
-                marks = QRadialGradient(QPointF(x, y), 16)
-                marks.setColorAt(0.0, theme.colour(theme.RUBBER, 120))
-                marks.setColorAt(1.0, theme.colour(theme.RUBBER, 0))
-                p.setBrush(QBrush(marks))
-                p.drawEllipse(QPointF(x, y), 22, 6)
+        self._grain(p, QRectF(w0, y - half, w1 - w0, 2 * half), 0.22, 0.8)
+        rng = random.Random(41)  # tyre marks where wheels touch down: long streaks, fading out
+        for end, toward, count in ((w1, -1.0, 90), (w0, 1.0, 30)):
+            for _ in range(count):
+                x = end + toward * (30 + 190 * rng.betavariate(1.6, 2.6))
+                lane = y + rng.choice((-3.0, 3.0)) + rng.gauss(0, 0.9)
+                p.setPen(QPen(theme.colour(theme.RUBBER, rng.randint(25, 80)), rng.uniform(0.4, 1)))
+                p.drawLine(QPointF(x, lane), QPointF(x + toward * rng.uniform(12, 46), lane))
+        p.setPen(Qt.PenStyle.NoPen)
         pad = QPen(theme.colour(theme.TAXI_LINE, 200), 0.9)  # blast-pad chevrons
         p.setPen(pad)
         for end, out in ((w0, -1.0), (w1, 1.0)):
@@ -1082,7 +1156,7 @@ class AirportView(QWidget):
         for path in self._taxi_paths():
             p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in path]))
         for x in (EXIT_X, HOLD_X):  # two solid and two dashed lines, solid side facing in
-            top = RUNWAY_Y - 24
+            top = RUNWAY_Y - 17
             p.setPen(QPen(theme.colour(theme.TAXI_LINE), 0.7))
             for k in range(2):
                 p.drawLine(QPointF(x - 8, top + k * 1.3), QPointF(x + 8, top + k * 1.3))
@@ -1105,7 +1179,7 @@ class AirportView(QWidget):
             size = WIDE_BODY if gate.startswith("C") else 1.0
             p.setPen(QPen(theme.colour(theme.TAXI_LINE, 210), 0.6))
             for side in (-1.0, 1.0):
-                lead = rounded(((x + side * 18, TAXIWAY_Y), (x, TAXIWAY_Y), (x, y - 4)))
+                lead = rounded(((x + side * 18, INBOUND_Y), (x, INBOUND_Y), (x, y - 4)))
                 p.drawPolyline(QPolygonF([QPointF(a, b) for a, b in lead]))
             nose = y - 12.0 * size
             p.setPen(QPen(theme.colour(theme.MARKING, 220), 0.9))
@@ -1116,7 +1190,11 @@ class AirportView(QWidget):
             p.drawRect(QRectF(x - 12.5 * size, nose - 2, 25 * size, 26 * size))
             p.setFont(font)
             p.setPen(theme.colour(theme.TAXI_LINE))
-            p.drawText(QRectF(x - 12, y + 12, 24, 9), Qt.AlignmentFlag.AlignCenter, gate)
+            p.drawText(
+                QRectF(x + 1.5, y + 17, 22, 9),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                gate,
+            )
         if any(g[0] not in TERMINALS for g in self.stands):
             p.setPen(theme.colour(theme.MARKING, 200))
             p.drawText(
@@ -1255,7 +1333,8 @@ class AirportView(QWidget):
             p.setBrush(theme.colour(back))
             p.drawPolygon(face)
             p.setPen(theme.colour(ink))
-            p.drawText(face.boundingRect(), Qt.AlignmentFlag.AlignCenter, text)
+            if face.boundingRect().width() > p.fontMetrics().horizontalAdvance(text) + 2:
+                p.drawText(face.boundingRect(), Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_lights(self, p: QPainter) -> None:
         """Every fixed light, round from any angle: they show by night and dim by day."""
@@ -1283,10 +1362,9 @@ class AirportView(QWidget):
                 lights.append((x, y, theme.GOOD, 0.8))
         for x in range(60, 980, 22):  # blue edge lights, clear of the junctions
             if min(abs(x - EXIT_X), abs(x - HOLD_X)) > 16:
-                lights += [(float(x), TAXIWAY_Y - 9.5, theme.TAXI_EDGE, 0.8)]
-                lights += [(float(x), TAXIWAY_Y + 9.5, theme.TAXI_EDGE, 0.8)]
+                lights.append((float(x), INBOUND_Y + 9.5, theme.TAXI_EDGE, 0.8))
         for x in (EXIT_X, HOLD_X):  # stop bars
-            lights += [(x - 6 + k * 3, RUNWAY_Y - 22, theme.BAD, 0.9) for k in range(5)]
+            lights += [(x - 6 + k * 3, RUNWAY_Y - 18, theme.BAD, 0.9) for k in range(5)]
         p.setPen(Qt.PenStyle.NoPen)
         p.save()  # floodlight pools on the apron
         p.setTransform(self._tf)
@@ -1443,7 +1521,7 @@ class AirportView(QWidget):
                 continue
             (x, y), heading = spot
             z = altitude(flight)
-            size = WIDE_BODY if (flight.gate_id or "").startswith("C") else 1.0
+            size = self._size(flight)
             placed.append((self.project(x, y).y(), flight, x, y, z, heading, size))
         placed.sort(key=lambda item: (item[0], item[1].flight_id))
         return placed
@@ -1451,10 +1529,14 @@ class AirportView(QWidget):
     def _stand_layer(self, parked: list[FlightView], clock: int) -> QPixmap:
         """Parked aircraft with their shadows, vehicles and jet bridges. O(stands).
 
-        Nothing on a stand moves within a minute, so this is painted once per
-        snapshot (and size) and reused for every frame in between.
+        Nothing on a stand moves, so this is painted when an aircraft arrives or
+        leaves (or the shadows have moved on) and reused for every frame in between.
         """
-        key = (self._ground_key, id(self.snapshot), clock, tuple(f.flight_id for f in parked))
+        key = (
+            self._ground_key,
+            clock // 10,  # the shadows creep round with the sun
+            tuple((f.flight_id, f.gate_id) for f in parked),
+        )
         if self._stand_cache is not None and key == self._stand_key:
             return self._stand_cache
         pixmap = self._layer()
@@ -1509,8 +1591,8 @@ class AirportView(QWidget):
                 )
                 self._box(p, tug, 0.0, 1.6, theme.TUG)
             self._exhaust(p, flight, x, y, heading, size)
-            self._plane(p, flight, x, y, z, heading, size)
             self._smoke(p, flight, x, y, heading, size)
+            self._plane(p, flight, x, y, z, heading, size)
 
     def bank(self, flight: FlightView) -> float:
         """How far the wings are rolled, from how fast the route is turning. O(route).
@@ -1546,16 +1628,18 @@ class AirportView(QWidget):
         puff = flight.progress / SMOKE_FOR
         unit = self._unit(x, y)
         p.setPen(Qt.PenStyle.NoPen)
-        for k, span in enumerate(GEAR_LEGS[1:]):
-            wheel = self._place([(span[0], span[1])], x, y, heading, size)[0]
-            at = self.project(wheel[0], wheel[1], 0.5)
-            for ring in range(4):
-                grown = puff + ring * 0.2
-                if grown > 1.0:
-                    continue
-                p.setBrush(theme.colour(theme.SMOKE, int(200 * (1.0 - grown) * (1.0 - 0.15 * k))))
-                radius = unit * (1.0 + 13.0 * grown) * size
-                p.drawEllipse(QPointF(at.x() + radius * 0.6, at.y()), radius, radius * 0.4)
+        for wheel in GEAR_LEGS[1:]:
+            for ring in range(5):  # each puff is left behind on the runway and spreads there
+                grown = puff * (1.0 - ring * 0.12)
+                back = -(4.0 + puff * 34.0 + ring * 5.0)
+                ((px, py),) = self._place([(wheel[0] + back, wheel[1])], x, y, heading, size)
+                at = self.project(px, py, 0.6 + 3.0 * grown)
+                radius = unit * (1.6 + 6.5 * grown) * size
+                cloud = QRadialGradient(at, radius)
+                cloud.setColorAt(0.0, theme.colour(theme.SMOKE, int(105 * (1.0 - puff) ** 1.2)))
+                cloud.setColorAt(1.0, theme.colour(theme.SMOKE, 0))
+                p.setBrush(QBrush(cloud))
+                p.drawEllipse(at, radius, radius * 0.55)
 
     def _exhaust(
         self, p: QPainter, flight: FlightView, x: float, y: float, heading: float, size: float
@@ -1591,8 +1675,12 @@ class AirportView(QWidget):
         fade = 1.0 - 0.86 * min(1.0, z / MAX_ALTITUDE)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(theme.colour(theme.SHADOW, int(110 * fade * strength)))
+        shape = QPainterPath()  # one outline, so overlapping parts are not twice as dark
+        shape.setFillRule(Qt.FillRule.WindingFill)
         for part in (WINGS, TAILPLANE, FUSELAGE):
-            p.drawPolygon(self._flat(self._place(part, x, y, heading, size)))
+            shape.addPolygon(self._flat(self._place(part, x, y, heading, size)))
+            shape.closeSubpath()
+        p.drawPath(shape.simplified())
 
     def _solid(
         self,
@@ -1645,57 +1733,79 @@ class AirportView(QWidget):
         )  # fmt: skip
         base = z + GEAR_H * gear * size  # the belly rides on the gear until it folds away
         self._hits.append((self.project(x, y, base + BODY * size), flight.flight_id))
-        livery = airline_colour(flight)
-        edge = QPen(theme.colour(theme.SHADOW, 150), 0.5)
 
         def body(part: Iterable[Vertex]) -> QPolygonF:
             return self._solid(part, x, y, base, trig, size, unit)
 
         if gear > 0.05:  # legs and wheels, dropping from the belly to the ground
-            p.setPen(QPen(theme.colour(theme.GEAR), max(0.8, unit * 0.5)))
             for lx, ly in GEAR_LEGS:
-                leg = body(((lx, ly, 0.0),)).at(0)
-                foot = QPointF(leg.x(), leg.y() + GEAR_H * gear * size * LIFT * unit)
+                leg = body(((lx, ly, 0.4),)).at(0)
+                foot = QPointF(leg.x(), leg.y() + (GEAR_H * gear + 0.1) * size * LIFT * unit)
+                p.setPen(QPen(theme.colour(theme.GEAR), max(0.8, unit * 0.34)))
                 p.drawLine(leg, foot)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(theme.colour(theme.TYRE))
-                p.drawEllipse(foot, unit * 0.75 * size, unit * 0.5 * size)
-                p.setPen(QPen(theme.colour(theme.GEAR), max(0.8, unit * 0.5)))
-        p.setPen(edge)
-        for pod, intake in PODS_3D:  # engines first, so the wing covers their back half
-            p.setBrush(theme.colour(livery))
-            p.drawPolygon(body(pod))
-            p.setBrush(theme.colour(theme.INTAKE))
-            p.drawPolygon(body(intake))
-        wings = body(WING_3D)
-        box = wings.boundingRect()
-        sheen = QLinearGradient(box.topLeft(), box.bottomRight())
-        sheen.setColorAt(0.0, theme.colour(theme.FUSELAGE))
-        sheen.setColorAt(1.0, theme.colour(theme.FUSELAGE_SHADE))
-        p.setBrush(QBrush(sheen))
-        p.drawPolygon(wings)
-        for winglet in WINGLETS_3D:  # upturned tips, in the airline's colour
-            p.setBrush(theme.colour(livery))
-            p.drawPolygon(body(winglet))
-        p.setBrush(theme.colour(theme.FUSELAGE_SHADE))  # the belly, showing below the top
-        p.drawPolygon(body(BELLY_3D))
-        top = body(HULL_3D)
-        across = QLinearGradient(top.boundingRect().topLeft(), top.boundingRect().bottomLeft())
-        across.setColorAt(0.0, theme.colour(theme.FUSELAGE))
-        across.setColorAt(1.0, theme.colour(theme.FUSELAGE_SHADE))
-        p.setBrush(QBrush(across))
-        p.drawPolygon(top)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(theme.colour(livery, 210))  # the liveried tail section
-        p.drawPolygon(body(LIVERY_3D))
-        p.setBrush(theme.colour(theme.COCKPIT))
-        p.drawPolygon(body(WINDSCREEN_3D))
-        p.setPen(edge)
-        p.setBrush(QBrush(sheen))
-        p.drawPolygon(body(TAILPLANE_3D))
-        p.setPen(QPen(theme.colour(theme.SHADOW, 180), 0.5))
-        p.setBrush(theme.colour(status_colour(flight)))
-        p.drawPolygon(body(FIN_3D))
+                p.drawEllipse(foot, unit * 0.62 * size, unit * 0.55 * size)
+        livery = airline_colour(flight)
+        at = self.project(x, y, base)
+        reach = 16.0 * unit * size
+        room = QRectF(self.rect()).adjusted(0, 0, 2 * CACHE_EDGE, 2 * CACHE_EDGE)
+        if not room.adjusted(-CACHE_EDGE - reach, -CACHE_EDGE - reach, reach, reach).contains(at):
+            return  # nowhere near the view, on screen or in the wider cached layer
+        if unit * size >= SPRITE_UNIT:
+            airliner.draw(
+                p, at, self._local(x, y), LIFT * unit, (pitch, roll, heading), size, livery, True
+            )
+            return
+        sprite, middle = self._sprite(x, y, (pitch, roll, heading), size, livery)
+        p.drawPixmap(QPointF(at.x() - middle, at.y() - middle), sprite)
+
+    def _local(self, x: float, y: float) -> tuple[float, float, float, float]:
+        """How plan offsets near a point become pixels: (dx/dx, dx/dy, dy/dx, dy/dy). O(1)."""
+        here = self._tf.map(QPointF(x, y))
+        east, south = self._tf.map(QPointF(x + 1, y)), self._tf.map(QPointF(x, y + 1))
+        return (
+            east.x() - here.x(), south.x() - here.x(), east.y() - here.y(), south.y() - here.y()
+        )  # fmt: skip
+
+    def _sprite(
+        self, x: float, y: float, attitude_: tuple[float, float, float], size: float, livery: str
+    ) -> tuple[QPixmap, float]:
+        """A small aircraft drawn once and reused, and the offset of its belly. O(1) when cached.
+
+        From afar an aircraft is a few dozen pixels, so one picture serves every
+        frame until it has turned a couple of degrees or moved to another part
+        of the field. That keeps a busy hour as cheap as a quiet one.
+        """
+        pitch, roll, heading = attitude_
+        turn = round(math.degrees(heading) / 2) % 180
+        nose, bank = round(math.degrees(pitch)), round(math.degrees(roll) / 2)
+        column, row = round(x / 80), round(y / 40)
+        ratio = self.devicePixelRatioF()
+        zoom = round(self.zoom, 2)
+        key = (
+            livery, size, turn, nose, bank, column, row, zoom, self._fitted_for, ratio
+        )  # fmt: skip
+        found = self._sprites.get(key)
+        if found is not None:
+            return found
+        ground = self._local(column * 80.0, row * 40.0)
+        unit = math.hypot(ground[0], ground[2])
+        middle = math.ceil(15.0 * unit * size) + 3.0
+        pixmap = QPixmap(QSize(int(2 * middle * ratio), int(2 * middle * ratio)))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pixmap)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        still = (math.radians(nose), math.radians(bank * 2), math.radians(turn * 2))
+        airliner.draw(
+            p, QPointF(middle, middle), ground, LIFT * unit, still, size, livery, unit > 2.2
+        )
+        p.end()
+        if len(self._sprites) >= SPRITES_KEPT:
+            self._sprites.clear()
+        self._sprites[key] = (pixmap, middle)
+        return pixmap, middle
 
     def _live_lights(self, p: QPainter, flights: list[FlightView], t: float, day: float) -> None:
         """Lights that change every frame: on aircraft, the approach rabbit, the tower beacon."""
@@ -1719,7 +1829,7 @@ class AirportView(QWidget):
                 continue
             (x, y), heading = spot
             z = altitude(flight)
-            size = WIDE_BODY if (flight.gate_id or "").startswith("C") else 1.0
+            size = self._size(flight)
             unit = self._unit(x, y)
             off = offset_of(flight.flight_id)
             c, s = math.cos(heading), math.sin(heading)
@@ -1764,13 +1874,18 @@ class AirportView(QWidget):
             p.drawEllipse(nose, 20.0, 20.0)
             return
         cone = self._place(
-            [(12.0, -1.0), (12 + reach, -reach * 0.15), (12 + reach, reach * 0.15), (12.0, 1.0)],
+            [(12.0, -0.3), (12 + reach, -reach * 0.2), (12 + reach, reach * 0.2), (12.0, 0.3)],
             x, y, heading, size,
         )  # fmt: skip
         polygon = self._flat(cone)
         start, end = polygon.at(0), (polygon.at(1) + polygon.at(2)) / 2
         light = QLinearGradient(start, end)
-        light.setColorAt(0.0, theme.colour(theme.LANDING_LIGHT, int(10 + 90 * night)))
+        light.setColorAt(
+            0.0,
+            theme.colour(
+                theme.LANDING_LIGHT, int((10 + 90 * night) * (1.0 if reach > 20 else 0.6))
+            ),
+        )
         light.setColorAt(1.0, theme.colour(theme.LANDING_LIGHT, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(light))
@@ -1792,16 +1907,24 @@ class AirportView(QWidget):
         font.setPointSizeF(7)
         font.setBold(True)
         p.setFont(font)
+        moving = sum(f.phase != "at_gate" for f in flights)
         wanted: list[tuple[int, QPointF, FlightView]] = []
+        seen: list[tuple[QPointF, QPointF, FlightView]] = []
         for flight in flights:
             spot = self.position(flight)
             if spot is None:
                 continue
             (x, y), _ = spot
-            size = WIDE_BODY if (flight.gate_id or "").startswith("C") else 1.0
+            size = self._size(flight)
             at = self.project(x, y, altitude(flight) + (GEAR_H + BODY) * size)
             if not room.adjusted(-40, -40, 40, 40).contains(at):
                 continue  # zoomed in: nothing to say about what is off screen
+            (x, y), heading = spot
+            tail = self.project(
+                x - math.cos(heading) * 15.5 * size, y - math.sin(heading) * 15.5 * size,
+                altitude(flight),
+            )  # fmt: skip
+            seen.append((at, tail, flight))
             chosen = flight.flight_id == self.selected
             if chosen:
                 self._route(p, flight)
@@ -1819,24 +1942,47 @@ class AirportView(QWidget):
                 continue  # a parked aircraft is named by its stand already
             else:
                 rank = 3
-            if rank == 3 and self.zoom < 1.6 and len(flights) > 22:
+            if rank == 3 and self.zoom < 1.6 and moving > 16:
                 continue  # too far out and too busy for every taxiing callsign
             wanted.append((rank, at, flight))
         taken: list[QRectF] = []
+        tagged: set[str] = set()
+        reach = 9.0 * self._unit(WIDTH / 2, TAXIWAY_Y)  # half an aircraft, in pixels
+        bodies = [QRectF(at.x() - reach, at.y() - reach * 0.6, 2 * reach, 1.2 * reach)
+                  for at, _, _ in seen]  # fmt: skip
         for _rank, at, flight in sorted(wanted, key=lambda item: (item[0], item[2].flight_id)):
-            box = self._place_tag(p, at, flight.flight_id, taken, room)
+            box = self._place_tag(p, at, flight.flight_id, [*taken, *bodies], room, reach)
+            if box is None:  # no clear ground anywhere near: over an aircraft, then
+                box = self._place_tag(p, at, flight.flight_id, taken, room, reach)
             if box is None:
                 continue
+            tagged.add(flight.flight_id)
             taken.append(box.adjusted(-2, -2, 2, 2))
             self._tag(p, at, box, flight)
+        for _, tail, flight in seen:  # everyone else still shows whether it is late
+            if flight.flight_id not in tagged:
+                p.setPen(QPen(theme.colour(theme.GLASS, 220), 1.0))
+                p.setBrush(theme.colour(status_colour(flight)))
+                p.drawEllipse(tail, 2.8, 2.8)
 
     @staticmethod
     def _place_tag(
-        p: QPainter, at: QPointF, text: str, taken: list[QRectF], bounds: QRectF
+        p: QPainter,
+        at: QPointF,
+        text: str,
+        taken: list[QRectF],
+        bounds: QRectF,
+        reach: float = 12.0,
     ) -> QRectF | None:
         """Where this callsign fits beside its aircraft, or None if nowhere does. O(taken)."""
-        width = 10.0 + p.fontMetrics().horizontalAdvance(text)
-        for dx, dy in ((12, -26), (-12 - width, -26), (12, 12), (-12 - width, 12), (12, -44)):
+        width = 20.0 + p.fontMetrics().horizontalAdvance(text)  # the callsign and its status dot
+        near, up, down = (
+            max(12.0, reach * 0.5),
+            -max(26.0, reach * 0.7 + 16),
+            max(12.0, reach * 0.7),
+        )
+        far = -near - width
+        for dx, dy in ((near, up), (far, up), (near, down), (far, down), (near, up - 18)):
             box = QRectF(at.x() + dx, at.y() + dy, width, 15)
             if box.left() < bounds.left() + 2 or box.right() > bounds.right() - 2:
                 continue
@@ -1874,11 +2020,14 @@ class AirportView(QWidget):
             box.bottom() if box.center().y() < at.y() else box.top(),
         )
         p.setPen(QPen(theme.colour(theme.ACCENT if chosen else theme.LINE), 0.9))
-        p.drawLine(at, corner)
+        p.drawLine(at + (corner - at) * 0.4, corner)
         p.setBrush(theme.colour(theme.GLASS, 225))
         p.drawRoundedRect(box, 3, 3)
         p.setPen(theme.colour(theme.ACCENT if chosen else theme.INK))
-        p.drawText(box, Qt.AlignmentFlag.AlignCenter, flight.flight_id)
+        p.drawText(box.adjusted(11, 0, 0, 0), Qt.AlignmentFlag.AlignCenter, flight.flight_id)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.colour(status_colour(flight)))
+        p.drawEllipse(QPointF(box.left() + 8, box.center().y()), 2.8, 2.8)
         if chosen:
             p.setPen(QPen(theme.colour(theme.ACCENT), 1.6))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1973,7 +2122,10 @@ class AirportView(QWidget):
             hint = "CLICK AN AIRCRAFT   drag to pan   scroll to zoom"
             self._pill(p, QPointF(10, h - 28), hint, theme.MUTED)
         else:
-            phase = PHASE_NAMES.get(chosen.phase or "", "")
+            drawn = next((f for f in self.on_field() if f.flight_id == chosen.flight_id), chosen)
+            phase = PHASE_NAMES.get(drawn.phase or "", "")
+            if self.control.held(chosen.flight_id, self.minute()):
+                phase = "WAITING FOR A GAP"
             stand = f"   {chosen.gate_id}" if chosen.gate_id else ""
             if phase == "AT GATE" and chosen.gate_id:
                 phase, stand = "AT GATE", f" {chosen.gate_id}"
@@ -2127,12 +2279,13 @@ class AirportView(QWidget):
             None,
         )
         if flight is not None:
+            shown = next((f for f in self.on_field() if f.flight_id == flight_id), flight)
             late = f", {flight.delay} min late" if flight.delay else ""
             gate = f", gate {flight.gate_id}" if flight.gate_id else ""
             QToolTip.showText(
                 event.globalPosition().toPoint(),
                 f"{flight_id}  {flight.origin} to {flight.destination}\n"
-                f"{PHASE_NAMES.get(flight.phase or '', '')}{gate}{late}",
+                f"{PHASE_NAMES.get(shown.phase or '', '')}{gate}{late}",
                 self,
             )
 
@@ -2143,6 +2296,26 @@ class AirportView(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt's name)
         self._fitted_for = (-1, -1)
         super().resizeEvent(event)
+
+
+@lru_cache(maxsize=1)
+def _noise() -> QPixmap:
+    """A tile of fine grain, darker and lighter specks, that repeats without a seam. O(1)."""
+    side = 256
+    rng = np.random.default_rng(9)
+    grain = np.zeros((side, side))
+    for blur, weight in ((1, 0.45), (4, 0.30), (16, 0.25)):  # specks, clumps, and drifts
+        layer = rng.standard_normal((side, side))
+        for axis in (0, 1):
+            layer = np.mean([np.roll(layer, k, axis=axis) for k in range(blur)], axis=0)
+        grain += weight * layer / layer.std()
+    alpha = np.clip(np.abs(grain) * 22, 0, 80).astype(np.uint8)
+    pixels = np.zeros((side, side, 4), dtype=np.uint8)
+    pixels[..., 3] = alpha
+    pixels[..., :3] = np.where(grain > 0, alpha, 0)[..., None]  # premultiplied white, or black
+    data = pixels.tobytes()
+    picture = QImage(data, side, side, 4 * side, QImage.Format.Format_ARGB32_Premultiplied)
+    return QPixmap.fromImage(picture.copy())
 
 
 def _mix(a: str, b: str, f: float) -> QColor:
