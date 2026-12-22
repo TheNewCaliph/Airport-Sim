@@ -609,3 +609,66 @@ marks are streaks, and tyre smoke is a soft cloud left behind on the runway.
 arrivals in the same minute, neighbouring pushbacks, head-on traffic, a stand
 still occupied, and three random rush hours. Six of them fail if the
 controller's check is switched off.
+
+## 14. Night, depth and motion
+
+Built on section 13. Nothing in the engine, the modules or the snapshot changed.
+
+### 14.1 Light instead of a filter
+
+Night used to be the day picture behind a dark overlay. Now `aom/ui/scenery.py`
+keeps three pictures of the ground: its daylight colours, a light map (how much
+light falls on each spot after dark) and the lamps. The clock only decides how
+they are combined:
+
+    picture = ground x (sky + light map) + lamps
+
+So under a floodlight the concrete and its paint come up almost as by day, while
+the grass beside the runway stays in blue moonlight. Dusk is warm from the west
+with violet shadows. On wet ground every lamp gets a streak towards the camera.
+
+Whatever moves is lit where it is: aircraft, vehicles and jet bridges get
+brighter as they come under the floodlights.
+
+### 14.2 A world to stand in
+
+A town with lit windows, an avenue and a boulevard with moving traffic, car
+parks, hangars, a fuel farm, floodlight masts, an industrial area and trees. The
+terminals have glass halls and curved roofs. It is the same town every time.
+
+`aom/ui/plan.py` holds where everything on the field stands, so the painter of
+what moves and the painter of what does not share one set of numbers.
+
+### 14.3 Motion
+
+- Zooming, returning and following glide; `settle()` finishes a move at once.
+- Jet bridges run out after an arrival and draw back before a pushback.
+- Flaps on approach and take-off, spoilers after touchdown, a marshaller at the
+  stand, wing walkers at a pushback, a turning tower beacon, splashes, forked
+  lightning, drifting cloud shadows by day.
+- A line of plain words along the top says what is happening ("PK334 from Dubai
+  is landing, 12 min late"). It stays up at least 2.5 seconds.
+
+### 14.4 Keeping it smooth
+
+Painting a whole field takes 100 to 200 ms. It is cut into short steps, a few per
+frame, while the old picture slides and stretches with the camera, and a zoom
+paints ahead for the place where it will end. Slowest frame while zooming or
+dragging, 1536 x 430, same machine:
+
+| | before | after |
+|---|---|---|
+| zooming, 1 frame in 20 is slower than | 98 to 126 ms | 29 to 36 ms |
+| zooming, worst | 123 to 186 ms | 37 to 50 ms |
+| dragging, worst | 115 to 134 ms | 29 to 33 ms |
+
+An ordinary frame costs about what it did (6 to 9 ms). The timer runs at 60
+frames a second where frames are cheap enough and at 30 where they are not.
+
+### 14.5 Tests
+
+`tests/ui/test_scenery.py`: no hole in the world at any zoom, size or corner;
+night dark away from the lamps and bright under them; a field painted in steps
+equal to one painted at once; zooms that start at once, never go back and end
+where they were sent; jet bridges clear of a departing aircraft; every weather at
+every time of day at three zooms.

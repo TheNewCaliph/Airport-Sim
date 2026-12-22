@@ -195,6 +195,40 @@ def test_a_field_built_in_steps_is_the_field_built_at_once(app: QApplication) ->
     assert slow._field.lamps == fast._field.lamps
 
 
+def test_a_zoom_paints_ahead_for_where_it_will_end(app: QApplication) -> None:
+    view = field(NIGHT)
+    view.show_snapshot(snapshot(every_phase(), clock=NIGHT + 1))
+    view.grab()
+    view.glide_zoom(QPointF(600, 190), 2.0)
+    aim = view._aim()
+    assert aim[0] == pytest.approx(2.0, abs=1e-3) and view.zoom < 1.6, "asking moves nothing"
+    view.grab()
+    assert view._pending is not None
+    assert view._pending.camera == pytest.approx(aim, abs=0.2)
+    for _ in range(80):
+        view.grab()
+    assert view._field is not None
+    assert view._field.camera[0] == view._stand_camera[0] == view._camera_now()[0], "sharp"
+
+
+def test_changing_direction_in_the_middle_of_a_zoom_recovers(app: QApplication) -> None:
+    view = field()
+    view.show_snapshot(snapshot(every_phase(), clock=NOON + 1))
+    for k in range(40):
+        if k % 3 == 0:
+            spot = QPointF(100 + 25 * k, 40 + 7 * k)
+            view.glide_zoom(spot, 1.8 if k % 2 else 1 / 1.7)
+        if k % 7 == 0:
+            view.pan_by(90, -30)
+        view.grab()
+    for _ in range(120):
+        view.grab()
+    assert view._pending is None and view._stand_work is None
+    assert view._field is not None and view._covers(view._field.camera)
+    assert view._field.camera[0] == view._camera_now()[0]
+    assert view._stand_camera[0] == view._camera_now()[0]
+
+
 def test_zooming_out_never_shows_an_edge(app: QApplication) -> None:
     view = field()
     view.zoom_about(QPointF(600, 190), 6.0)

@@ -21,17 +21,18 @@ Routes are polylines with rounded corners, so aircraft turn instead of
 snapping round. A pushback swings the tail so the nose ends up facing along
 the taxiway; take-off rolls and accelerates before it rotates and climbs; a
 landing decelerates to the exit. The engine sends one snapshot per simulated
-minute; in between, the picture runs through that minute smoothly, at about 30
-frames a second.
+minute; in between, the picture runs through that minute smoothly, at up to
+60 frames a second.
 
 Light and weather
 -----------------
-The ground is painted in daylight colours and cached. The simulated clock sets
-the time of day: a night overlay darkens the field after dusk and the cached
-lights layer (runway edge, approach and taxiway lights, lit windows, apron
-floodlights) comes up. Aircraft carry navigation lights, a flashing beacon when
-their engines run, strobes on the runway and landing lights. Rain falls; storms
-add lightning. Blinking runs on real time, so it looks the same at any speed.
+Everything that stands still, and the light on it, is in ``aom.ui.scenery``. The
+simulated clock sets the time of day, and whatever moves is lit by where it is:
+bright under a floodlight, blue in the moonlight beside the runway. Aircraft
+carry navigation lights, a beacon that reddens the ground when their engines run,
+strobes on the runway, and landing lights that reach down through the air. Rain
+falls and splashes, wet paving shines, and storms fork lightning over the town.
+Blinking runs on real time, so it looks the same at any speed.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ import math
 import random
 import time
 import zlib
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache, partial
@@ -667,6 +669,18 @@ class AirportView(QWidget, Scenery):
         self.follow, self._glide, self._homing = False, None, True
         self.update()
 
+    def _aim(self) -> tuple[float, float, float]:
+        """Where the camera will be once it stops: what is worth painting next. O(1)."""
+        if self._homing:
+            return (MIN_ZOOM, 0.0, 0.0)
+        if self._glide is None:
+            return self._camera_now()
+        kept = self.zoom, self.offset, self._tf
+        self.zoom_about(self._glide[0], math.exp(self._glide[1]))
+        aim = self._camera_now()
+        self.zoom, self.offset, self._tf = kept
+        return aim
+
     def settle(self) -> None:
         """Finish any camera movement now. O(1)."""
         if self._homing:
@@ -1212,22 +1226,24 @@ class AirportView(QWidget, Scenery):
             tuple((f.flight_id, f.gate_id) for f in parked),
             resting,
         )
-        now, old = self._camera_now(), self._stand_camera
-        moved = max(abs(now[1] - old[1]), abs(now[2] - old[2]))
-        sharp = now[0] == old[0] and moved <= CACHE_EDGE * 0.5
-        same = self._stand_key is not None and key[-2:] == self._stand_key[-2:]
+        aim, old = self._aim(), self._stand_camera
+        moved = max(abs(aim[1] - old[1]), abs(aim[2] - old[2]))
+        sharp = aim[0] == old[0] and moved <= CACHE_EDGE * 0.5
         if self._stand_cache is not None and key == self._stand_key and sharp:
             self._stand_work = None
             return self._stand_cache
-        usable = self._stand_cache is not None and same and self._fitted_for == key[0]
-        if not (usable and self._covers(old) and self._stand_key[:2] == key[:2]):  # type: ignore[index]
-            self._stand_work = self._stand_steps(parked, resting, clock, key, now)
-            for _ in self._stand_work:  # somebody has come or gone: it has to show now
-                pass
+        kept = self._stand_key
+        if (
+            self._stand_cache is None
+            or kept is None
+            or (key[:2], key[-2:]) != (kept[:2], kept[-2:])
+        ):
+            # somebody has come or gone: it has to show now
+            deque(self._stand_steps(parked, resting, clock, key, self._camera_now()), maxlen=0)
             self._stand_work = None
         else:
             if self._stand_work is None:
-                self._stand_work = self._stand_steps(parked, resting, clock, key, now)
+                self._stand_work = self._stand_steps(parked, resting, clock, key, aim)
             started = time.perf_counter()
             for _ in self._stand_work:
                 if (time.perf_counter() - started) * 1000 > STAND_MS:
@@ -1274,6 +1290,10 @@ class AirportView(QWidget, Scenery):
                 hits += self._hits
                 self._tf, self._hits = live, kept
             yield
+        while not self._covers(camera) and self._aim() == camera:
+            yield  # ready early: a zoom in has not brought the camera this close yet
+        if not self._covers(camera):
+            return  # and now it is going somewhere else
         self._stand_cache, self._stand_key, self._stand_hits = pixmap, key, hits
         self._stand_camera = camera
         live, self._tf = self._tf, frozen
@@ -1317,6 +1337,12 @@ class AirportView(QWidget, Scenery):
             self._hits.append((shift.map(here) if shift is not None else here, fid))
         moving = self._placed(f for f in flights if f.phase != "at_gate")
         self._shadows(p, moving, clock)
+        for flight in flights:  # rings lie on the ground, so they go under whatever moves
+            if flight.flight_id in (self.selected, self.hovered):
+                spot = self.position(flight)
+                if spot is not None:
+                    hue = theme.ACCENT if flight.flight_id == self.selected else theme.INK
+                    self._ring(p, *spot[0], self._size(flight), hue, flight.phase != "at_gate")
         for _, flight, x, y, z, heading, size in moving:
             if flight.phase == "pushback":  # the tug pushing it, under the nose
                 c, s = math.cos(heading), math.sin(heading)
@@ -1601,7 +1627,7 @@ class AirportView(QWidget, Scenery):
             port, starboard = self._place(WINGTIPS, x, y, heading, size)
             for (wx, wy), hue in ((port, theme.NAV_RED), (starboard, theme.NAV_GREEN)):
                 tip = self.project(wx, wy, base + 0.75 * size)
-                self._stamp(p, tip, unit * 0.6, hue, int(120 + 135 * night))
+                self._stamp(p, tip, unit * (0.34 + 0.26 * night), hue, int(150 + 105 * night))
                 if flight.phase in ON_RUNWAY and strobe(t, off):
                     self._stamp(p, tip, unit * 1.5, theme.ON_FILL, spread=6.5)
             if blink(t, 1.0, 0.12, off):  # anti-collision beacon on the spine
@@ -1704,7 +1730,8 @@ class AirportView(QWidget, Scenery):
         towards = max(0.0, s) * 0.5 + 0.5  # brighter when it points at the camera
         for lx, ly, lz in lamps:
             strength = int((90 + 165 * night) * (0.55 + 0.45 * towards))
-            self._stamp(p, self.project(lx, ly, lz), unit * (1.0 if fast else 0.7) * towards,
+            self._stamp(p, self.project(lx, ly, lz), unit * (1.0 if fast else 0.7)
+                        * towards * (0.5 + 0.5 * night),
                         theme.LANDING_LIGHT, strength, spread=5.5)  # fmt: skip
 
     def _lamp_beam(
@@ -1764,9 +1791,6 @@ class AirportView(QWidget, Scenery):
             chosen = flight.flight_id == self.selected
             if chosen:
                 self._route(p, flight)
-                self._ring(p, x, y, size, theme.ACCENT)
-            elif flight.flight_id == self.hovered:
-                self._ring(p, x, y, size, theme.INK)
             if chosen:
                 rank = 0
             elif flight.flight_id == self.hovered:
@@ -1840,7 +1864,9 @@ class AirportView(QWidget, Scenery):
         self._tag_at[flight_id] = (want, now)
         return QRectF(at + now, box.size())
 
-    def _ring(self, p: QPainter, x: float, y: float, size: float, hex_code: str) -> None:
+    def _ring(
+        self, p: QPainter, x: float, y: float, size: float, hex_code: str, filled: bool
+    ) -> None:
         """A turning ring on the ground round an aircraft, seen at the field's own tilt. O(1)."""
         t = self.now()
         chosen = hex_code == theme.ACCENT
@@ -1850,7 +1876,7 @@ class AirportView(QWidget, Scenery):
             [(x + radius * math.cos(k * math.pi / 24), y + radius * math.sin(k * math.pi / 24))
              for k in range(49)]
         )  # fmt: skip
-        p.setBrush(theme.colour(hex_code, 26 if chosen else 14))
+        p.setBrush(theme.colour(hex_code, (30 if chosen else 16) if filled else 0))
         p.setPen(QPen(theme.colour(theme.SHADOW, 120), 3.0))
         p.drawPolygon(ring)
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1864,6 +1890,8 @@ class AirportView(QWidget, Scenery):
     def _route(self, p: QPainter, flight: FlightView) -> None:
         """A dotted preview of where the selected aircraft goes next."""
         points: list[QPointF] = []
+        here = self.position(flight)
+        start = here[0] if here is not None else None
         for k in range(25):
             ahead = replace(
                 flight, progress=min(1.0, flight.progress + (1.0 - flight.progress) * k / 24)
@@ -1871,7 +1899,8 @@ class AirportView(QWidget, Scenery):
             spot = self.position(ahead)
             if spot is not None:
                 (x, y), _ = spot
-                points.append(self.project(x, y, altitude(ahead)))
+                if not start or math.dist(start, (x, y)) > 14.0 * self._size(flight):
+                    points.append(self.project(x, y, altitude(ahead)))  # from the nose on
         if len(points) < 2:
             return
         p.setPen(QPen(theme.colour(theme.ACCENT, 46), 5.0))

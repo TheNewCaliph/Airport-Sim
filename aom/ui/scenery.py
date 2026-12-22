@@ -202,7 +202,7 @@ def woods() -> tuple[tuple[float, float, float], ...]:
 # ================================================================== the lamps
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=900)
 def _halo(hex_code: str, radius: int, core: int, alpha: int) -> QPixmap:
     """A lamp as a small picture, sizes in half pixels: drawn once, stamped many times. O(1)."""
     r = radius / 2
@@ -270,6 +270,7 @@ class Scenery:
     _unit: Callable[[float, float], float]
     _flat: Callable[..., QPolygonF]
     _camera: Callable[[float, QPointF], QTransform]
+    _aim: Callable[[], Camera]
 
     def _start_scenery(self) -> None:
         self._field: Field | None = None
@@ -320,19 +321,19 @@ class Scenery:
     def _keep_field(self) -> Field:
         """The field to show this frame, moving on with the next one if one is due. O(steps)."""
         key = (self.width(), self.height(), tuple(self.gates), self.devicePixelRatioF())
-        camera = self._camera_now()
+        camera, aim = self._camera_now(), self._aim()
         if self._field is None or self._field.key != key:
             self._wide = self._pending = None
             self._field = self._finished(self._begin(key, camera))
-        elif camera != self._field.camera:
+        elif aim != self._field.camera:
             old = self._field.camera
-            moved = max(abs(camera[1] - old[1]), abs(camera[2] - old[2]))
+            moved = max(abs(aim[1] - old[1]), abs(aim[2] - old[2]))
             behind = self._wide is not None and self._covers(self._wide.camera)
             if not self._covers(old) and not behind:
                 self._pending = None  # nothing to show there: it has to be now
                 self._field = self._finished(self._begin(key, camera))
-            elif self._pending is None and (camera[0] != old[0] or moved > CACHE_EDGE * 0.35):
-                self._pending = self._begin(key, camera)
+            elif self._pending is None and (aim[0] != old[0] or moved > CACHE_EDGE * 0.35):
+                self._pending = self._begin(key, aim)
         if self._pending is not None:
             started = time.perf_counter()
             while self._pending.steps:
@@ -340,8 +341,11 @@ class Scenery:
                 if (time.perf_counter() - started) * 1000 > BUDGET_MS:
                     break
             if not self._pending.steps:
-                self._field, self._pending = self._pending, None
-                self.ground_builds += 1
+                if self._covers(self._pending.camera):
+                    self._field, self._pending = self._pending, None
+                    self.ground_builds += 1
+                elif self._pending.camera != aim:
+                    self._pending = None  # the camera has gone somewhere else since
         if self._field.camera[0] == 1.0:
             self._wide = self._field
         return self._field
@@ -1205,6 +1209,7 @@ class Scenery:
         """One light: a bright heart in a soft halo, ``size`` pixels across. O(1)."""
         core = max(1.1, min(size * 1.5, 9.0))
         radius = max(4, round(2 * min(size * spread, 60.0)))
+        radius = round(radius, -1) if radius > 60 else radius // 2 * 2  # few sizes, many stamps
         lamp = _halo(hex_code, radius, round(2 * core), max(0, min(255, alpha // 16 * 16 + 15)))
         half = lamp.width() / 2
         p.drawPixmap(QPointF(at.x() - half, at.y() - half), lamp)

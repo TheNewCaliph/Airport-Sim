@@ -30,16 +30,10 @@ AT_RISK = "#fb923c"  # edge of a turn M4 expects to run late
 BAR_EDGE = "#0b4a6e"  # edge of an ordinary gate-chart bar
 
 # --- airfield -----------------------------------------------------------------
-# The ground is painted in daylight colours; at night a dark overlay (NIGHT)
-# dims it and the lights layer comes up, so one set of colours serves all day.
+# Everything is painted in daylight colours and then lit: aom/ui/scenery.py works
+# out how much light falls where, so one set of colours serves all day.
 APRON_EDGE = "#2b3645"  # also the scroll-bar hover and the palette's Light role
-SKY = {  # top and horizon of the sky, by day and by night
-    "day_top": "#2b4157",
-    "day_low": "#6d8aa6",
-    "night_top": "#03060c",
-    "night_low": "#0f1a2b",
-}
-NIGHT = "#02050b"  # the overlay that turns day into night
+NIGHT = "#02050b"  # laid over wet ground, which is darker than dry
 DUSK = "#ff8f4d"  # warm light at sunrise and sunset
 GRASS = "#35523a"
 GRASS_DARK = "#294430"  # patches and mowing stripes
@@ -106,7 +100,6 @@ NAV_GREEN = "#30d158"  # starboard navigation light
 FLOOD = "#ffd9a0"  # apron floodlight pools
 LIGHTNING = "#e8f0ff"
 WEATHER = {"clear": "#c9a227", "rain": "#2f6fb5", "storm": "#5b6b82"}  # the Delays strip
-WASH = {"clear": "#3a3520", "rain": "#16283d", "storm": "#04070b"}  # the airfield's sky
 
 # --- the world around the airfield, and its light ------------------------------
 NIGHT_AMBIENT = "#33416c"  # what moonlight leaves of a daylight colour
