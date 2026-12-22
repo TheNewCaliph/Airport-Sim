@@ -658,11 +658,11 @@ dragging, 1536 x 430, same machine:
 
 | | before | after |
 |---|---|---|
-| zooming, 1 frame in 20 is slower than | 98 to 126 ms | 29 to 36 ms |
-| zooming, worst | 123 to 186 ms | 37 to 50 ms |
-| dragging, worst | 115 to 134 ms | 29 to 33 ms |
+| zooming, 1 frame in 20 is slower than | 98 to 126 ms | 27 to 36 ms |
+| zooming, worst | 123 to 186 ms | 31 to 54 ms |
+| dragging, worst | 115 to 134 ms | 30 to 37 ms |
 
-An ordinary frame costs about what it did (6 to 9 ms). The timer runs at 60
+An ordinary frame costs about what it did (5 to 9 ms). The timer runs at 60
 frames a second where frames are cheap enough and at 30 where they are not.
 
 ### 14.5 Tests
