@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 from aom.engine.snapshot import FlightView, Snapshot
 from aom.ui import theme
 from aom.ui.airport_view import (
+    APRON_LANE_Y,
     BODY,
     GEAR_H,
     LIFT,
@@ -327,7 +328,7 @@ def test_pushback_turns_the_nose_to_face_along_the_taxiway(app: QApplication) ->
     (end, end_heading) = view.position(flight("X", "pushback", 1.0, "B2"))
     assert start == view.stands["B2"] and _turn(start_heading, -math.pi / 2) < 1e-6
     assert _turn(end_heading, 0.0) < 0.05, "nose east, towards the holding point"
-    assert end[1] == pytest.approx(168.0) and end[0] < start[0], "tail swung west"
+    assert end[1] == pytest.approx(APRON_LANE_Y) and end[0] < start[0], "tail swung west"
 
 
 def test_take_off_rolls_faster_and_faster_before_it_climbs(app: QApplication) -> None:
@@ -376,45 +377,59 @@ def shown(view: AirportView) -> dict[str, FlightView]:
 
 
 def test_aircraft_glide_between_two_minutes(app: QApplication) -> None:
+    """In small even steps, all the way from one snapshot's minute to the next."""
     view, clock = gliding(
-        app, [flight("TX1", "taxi_out", 0.2, "B2")], [flight("TX1", "taxi_out", 0.3, "B2")]
+        app, [flight("TX1", "taxi_out", 0.5, "A1")], [flight("TX1", "taxi_out", 0.6, "A1")]
     )
-    assert shown(view)["TX1"].progress == pytest.approx(0.2)
-    clock.t += 0.5
-    assert shown(view)["TX1"].progress == pytest.approx(0.25)
-    clock.t += 0.6
-    assert shown(view)["TX1"].progress == pytest.approx(0.3)
+    spots = []
+    for _ in range(11):
+        spots.append(view.position(shown(view)["TX1"])[0])
+        clock.t += 0.1
+    steps = [math.dist(a, b) for a, b in zip(spots, spots[1:], strict=False)]
+    assert max(steps) < 15.0 and sum(steps) > 50.0
+    assert shown(view)["TX1"] == shown(view)["TX1"], "and rests until the next minute comes"
     assert not view.grab().isNull()
 
 
-def test_a_phase_change_finishes_the_old_phase_first(app: QApplication) -> None:
+def test_a_phase_change_is_seamless(app: QApplication) -> None:
     view, clock = gliding(
-        app, [flight("AP1", "approach", 0.9, "A1")], [flight("AP1", "landing", 0.2, "A1")]
+        app, [flight("AP1", "approach", 12 / 13, "A1")], [flight("AP1", "landing", 0.0, "A1")]
     )
-    clock.t += 0.25
-    early = shown(view)["AP1"]
-    assert early.phase == "approach" and early.progress == pytest.approx(0.95)
-    clock.t += 0.5
-    late = shown(view)["AP1"]
-    assert late.phase == "landing" and late.progress == pytest.approx(0.1)
+    phases, spots = [], []
+    for k in range(3):  # the engine's minutes 600 to 603
+        view.show_snapshot(snapshot([flight("AP1", "landing", k / 3, "A1")], clock=601 + k))
+        for _ in range(10):
+            clock.t += 0.1
+            seen = shown(view)["AP1"]
+            phases.append(seen.phase)
+            spots.append(view.position(seen)[0][0])
+    assert phases[0] == "approach" and phases[-1] == "landing"
+    assert all(b < a for a, b in zip(spots, spots[1:], strict=False)), "always moving west"
 
 
-def test_a_finished_take_off_climbs_away_instead_of_vanishing(app: QApplication) -> None:
-    view, clock = gliding(app, [flight("TK1", "take_off", 0.5, "A1")], [])
-    clock.t += 0.5
-    assert shown(view)["TK1"].progress == pytest.approx(0.75)
+def test_a_take_off_climbs_away_instead_of_vanishing(app: QApplication) -> None:
+    """The engine is done with a take-off after two minutes; the picture is not."""
+    gone = flight("TK1", None, 0.0, "A1")
+    view, clock = gliding(app, [flight("TK1", "take_off", 0.5, "A1")], [gone])
+    for minute in range(602, 606):
+        clock.t += 1.0
+        view.show_snapshot(snapshot([gone], clock=minute))
+        if minute == 603:
+            assert altitude(shown(view)["TK1"]) > 0.0
     clock.t += 1.0
-    assert "TK1" not in shown(view)
+    assert "TK1" not in shown(view), "and it has left the field in the end"
 
 
-def test_minutes_that_do_not_follow_on_jump(app: QApplication) -> None:
-    view, _ = gliding(
+def test_a_jump_in_time_does_not_glide(app: QApplication) -> None:
+    view, clock = gliding(
         app,
         [flight("TX1", "taxi_out", 0.2, "B2")],
         [flight("TX1", "taxi_out", 0.7, "B2")],
-        minute=5,
+        minute=30,
     )
-    assert shown(view)["TX1"].progress == pytest.approx(0.7)
+    at_once = shown(view)["TX1"]
+    clock.t += 0.5
+    assert shown(view)["TX1"] == at_once
 
 
 def test_the_animation_runs_only_while_the_view_is_on_screen(app: QApplication) -> None:
@@ -507,6 +522,6 @@ def test_night_and_day_reuse_the_ground_and_the_stands_are_cached(app: QApplicat
     key = view._stand_key
     view.grab()
     assert view._stand_key == key, "the stands are reused between frames"
-    view.show_snapshot(snapshot(every_phase(), "clear", clock=23 * 60 + 1))
+    view.show_snapshot(snapshot([flight("AG1", "at_gate", 0.0, "A3")], clock=23 * 60 + 1))
     view.grab()
-    assert view._stand_key != key, "and repainted for a new minute"
+    assert view._stand_key != key, "and repainted when the stands have changed"
