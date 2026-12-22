@@ -556,3 +556,56 @@ livery colour can be mistaken for a status colour.
 
 Totals after this pass: 956 tests, 139 of them UI. The live driver that
 exercises the real dashboard went from 60 to 69 checks.
+
+## 13. Traffic that keeps its distance
+
+### 13.1 Why aircraft used to overlap
+
+The engine times each flight on its own. Two flights that land in the same
+minute have the same phase and the same progress, and the airfield drew exactly
+that: one aircraft on top of the other. Departures and arrivals also shared a
+single taxiway, so they drove through each other head-on. Over one simulated
+day (seed 7, 200 flights) aircraft came closer than a wing span in 276 snapshots
+of a pair, and in 599 when a storm at 08:00 bunched the departures.
+
+### 13.2 The ground controller
+
+`aom/ui/traffic.py` gives every flight a *movement*, its whole path as a
+timeline, before it starts to move. The movement is compared with every one
+already cleared, on three discs along each fuselage at ten checks a simulated
+minute. If they would come too close it is put back a little and tried again. An
+arrival waits farther out on the approach; a departure waits on its stand, and
+the selection chip then says `WAITING FOR A GAP`.
+
+- Only the picture changes. The engine's times, delays and statistics are not
+  touched, and a flight with nothing in its way is not delayed.
+- The usual wait is zero. The longest 5% of waits are over 2.6 minutes on an
+  ordinary day and 8.5 minutes on the storm day (20.5 at worst).
+- Everybody taxis at one speed, so nobody is caught up from behind.
+
+### 13.3 The airfield it needs
+
+Arrivals use taxiway B and departures taxiway A, with an apron lane behind the
+stands for pushbacks. Aircraft now hold behind the hold-short bars; before,
+their noses stuck out over the runway edge. Take-offs fly off the edge of the
+picture instead of vanishing half-way along the field.
+
+### 13.4 Solid aircraft
+
+`aom/ui/airliner.py` replaces the flat outline with a small lit mesh: a round
+fuselage with windows and a cockpit, wings with thickness and dihedral, engine
+barrels, and a tail in the airline's colour. Far-off aircraft are drawn once as
+a small picture and reused, so a frame costs about what it did before.
+
+Because the fin now carries the livery, on-time and delayed moved to a dot on
+the callsign tag, or behind the tail of an aircraft without one.
+
+Grass, concrete and asphalt have a fine grain, slabs weather unevenly, tyre
+marks are streaks, and tyre smoke is a soft cloud left behind on the runway.
+
+### 13.5 Tests
+
+`tests/ui/test_traffic.py` compares the exact outlines of every aircraft drawn:
+arrivals in the same minute, neighbouring pushbacks, head-on traffic, a stand
+still occupied, and three random rush hours. Six of them fail if the
+controller's check is switched off.
