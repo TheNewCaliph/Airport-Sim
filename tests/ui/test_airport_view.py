@@ -518,7 +518,9 @@ def test_night_and_day_reuse_the_ground_and_the_stands_are_cached(app: QApplicat
     built = view.ground_builds
     view.show_snapshot(snapshot(every_phase(), "clear", clock=23 * 60))
     view.grab()
-    assert view.ground_builds == built, "time of day is an overlay, not a new ground"
+    assert view.ground_builds == built, "time of day is new light on the same ground"
+    while view._stand_work is not None:  # the new light reaches the stands over a few frames
+        view.grab()
     key = view._stand_key
     view.grab()
     assert view._stand_key == key, "the stands are reused between frames"

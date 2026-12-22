@@ -122,6 +122,8 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.clock)
         bar.addSeparator()
         self.play_action = bar.addAction("Play")
+        self.play_action.setShortcut("Space")
+        self.play_action.setToolTip("Start or stop the clock (Space)")
         self.play_action.triggered.connect(self._toggle)
         self.speed = QComboBox()
         self.speed.addItems(SPEEDS)
@@ -130,9 +132,14 @@ class MainWindow(QMainWindow):
         bar.addWidget(QLabel(" speed "))
         bar.addWidget(self.speed)
         bar.addSeparator()
-        bar.addAction("Inject storm").triggered.connect(self._storm)
-        bar.addAction("Cancel flight").triggered.connect(self._cancel_dialog)
-        bar.addAction("Reset day").triggered.connect(self._reset)
+        for text, tip, slot in (
+            ("Inject storm", "Send a storm over the field at an hour you choose", self._storm),
+            ("Cancel flight", "Cancel one flight and rebook its passengers", self._cancel_dialog),
+            ("Reset day", "Start again, with the same day or a new one", self._reset),
+        ):
+            action = bar.addAction(text)
+            action.setToolTip(tip)
+            action.triggered.connect(slot)
         bar.addSeparator()
         self.full_action = bar.addAction("Full airfield")
         self.full_action.setShortcut("F11")
@@ -241,7 +248,12 @@ class MainWindow(QMainWindow):
         self.running = not self.running
         self.play_action.setText("Pause" if self.running else "Play")
         (self.play_requested if self.running else self.pause_requested).emit()
-        self.statusBar().showMessage("Running." if self.running else "Paused.")
+        now = theme.clock(self.snapshot.clock) if self.snapshot else ""
+        self.statusBar().showMessage(
+            f"Running since {now}. Press Space to pause."
+            if self.running
+            else f"Paused at {now}. Press Space to carry on."
+        )
 
     def _full_airfield(self) -> None:
         """Hand the whole window to the airfield, and give it back. O(1)."""

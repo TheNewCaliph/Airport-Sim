@@ -115,7 +115,9 @@ class BarChart(QWidget):
         font = QFont()
         font.setPointSizeF(7.5)
         p.setFont(font)
-        top, bottom = 18.0, 18.0 + (12.0 if self.key else 0.0)
+        # with few bars each carries its number, which needs room under the title
+        top = 30.0 if 0 < len(self.values) <= 12 else 18.0
+        bottom = 18.0 + (12.0 if self.key else 0.0)
         p.setPen(theme.colour(theme.MUTED))
         p.drawText(QRectF(4, 0, w, top), Qt.AlignmentFlag.AlignLeft, self.title)
         if self.key:
@@ -129,6 +131,8 @@ class BarChart(QWidget):
         gutter = max(
             22.0, p.fontMetrics().horizontalAdvance(f"{peak:,.0f}") + 8.0
         )  # room for the axis numbers
+        if self.unit:
+            gutter += 12.0  # and for what they count, beside them
         floor = h - bottom
         plot = floor - top
 

@@ -245,6 +245,8 @@ def test_the_keyboard_drives_the_camera(app: QApplication) -> None:
     assert sky.offset.x() > before.x()
     tap(sky, Qt.Key.Key_Minus)
     tap(sky, Qt.Key.Key_R)
+    assert sky.zoom > MIN_ZOOM, "the way back is a glide, not a jump"
+    sky.settle()
     assert sky.zoom == MIN_ZOOM and sky.offset == QPointF()
 
 
@@ -258,6 +260,7 @@ def test_the_hud_buttons_work_and_do_not_select_an_aircraft(app: QApplication) -
     press(sky, buttons["follow"].center(), QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)
     assert sky.follow
     press(sky, buttons["reset"].center(), QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)
+    sky.settle()
     assert sky.zoom == MIN_ZOOM and not sky.follow
     assert sky.selected == "TO1", "a button press is not a click on the field"
 
@@ -269,9 +272,9 @@ def test_following_brings_the_aircraft_to_the_middle_and_pulls_in(app: QApplicat
     sky = view(app)
     sky.selected = "TO1"
     sky.set_follow(True)
-    assert sky.zoom >= 2.0, "following pulls the camera in"
-    for _ in range(40):
+    for _ in range(60):
         sky.grab()
+    assert sky.zoom >= 2.0, "following pulls the camera in"
     spot = sky.position(next(f for f in sky.on_field() if f.flight_id == "TO1"))
     assert spot is not None
     at = sky.project(spot[0][0], spot[0][1])

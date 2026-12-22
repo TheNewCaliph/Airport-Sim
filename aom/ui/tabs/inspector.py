@@ -129,7 +129,7 @@ class InspectorTab(QWidget):
         QVBoxLayout(hashes).addWidget(self.chains)
         inner = QWidget()
         stack = QVBoxLayout(inner)
-        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setContentsMargins(9, 9, 6, 0)
         stack.addLayout(tiles)
         stack.addWidget(tree, 3)
         stack.addWidget(hashes, 1)

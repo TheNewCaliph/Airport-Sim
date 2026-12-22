@@ -101,7 +101,7 @@ class TerminalTab(QWidget):
         body.addLayout(right, 1)
         inner = QWidget()
         stack = QVBoxLayout(inner)
-        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setContentsMargins(9, 9, 6, 0)
         stack.addLayout(tiles)
         stack.addLayout(body, 1)
         inner.setMinimumHeight(430)

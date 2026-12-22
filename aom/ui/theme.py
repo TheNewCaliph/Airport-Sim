@@ -55,6 +55,8 @@ RUBBER = "#121518"  # tyre marks in the touchdown zones
 MARKING = "#e9edf1"  # runway paint
 TAXI_LINE = "#e3b23c"  # taxiway centrelines, lead-in lines, hold-short bars
 TERMINAL = "#596370"  # terminal roof
+RAIN = "#b9c8da"
+ROOF_LIT = "#aab4be"  # where a curved roof faces the sun
 ROOF_EDGE = "#7a8591"
 HVAC = "#6b7581"  # boxes on the roof
 WALL = "#2a333e"  # terminal walls
@@ -105,6 +107,26 @@ FLOOD = "#ffd9a0"  # apron floodlight pools
 LIGHTNING = "#e8f0ff"
 WEATHER = {"clear": "#c9a227", "rain": "#2f6fb5", "storm": "#5b6b82"}  # the Delays strip
 WASH = {"clear": "#3a3520", "rain": "#16283d", "storm": "#04070b"}  # the airfield's sky
+
+# --- the world around the airfield, and its light ------------------------------
+NIGHT_AMBIENT = "#33416c"  # what moonlight leaves of a daylight colour
+DUSK_AMBIENT = "#ffd0ac"  # and what a low sun does to it
+DUSK_SHADE = "#2c1c3c"  # and the violet that fills its shadows
+FLOOD_LIGHT = "#ffdfae"  # what the apron floodlights add
+STREET = "#ffb257"  # street lamps
+HEADLIGHT = "#fff3d0"
+TAIL_LIGHT = "#ff3b2f"
+NEON = "#7fd3ff"  # the light line along a terminal roof
+WARM_ROOM = "#ffcf87"  # the inside of a lit building
+HAZE = {"day": "#a9c0d2", "dusk": "#f0a070", "night": "#2a2f55", "storm": "#5a6672"}
+CITY = ("#8d8f8c", "#a39c8f", "#7f8890", "#98897c", "#8a94a0", "#b0aa9c")  # building fronts
+ROAD = "#41474f"
+VERGE = "#4a6b45"
+CARS = ("#d9dde2", "#9aa3ad", "#b23b3b", "#2f5d9b", "#2b2f35", "#c9b27a")
+TANK = "#cfd4d8"
+HANGAR = "#7d8a96"
+SAND = "#7c7a5c"  # dry ground between the airfield and the town
+VEST = "#ff8a1f"  # ground crew
 
 # --- charts and tabs ----------------------------------------------------------
 AXIS = "#7c8795"  # chart axis labels and the baseline
